@@ -1,0 +1,80 @@
+{
+  "heldout_compositional_pairs": [
+    {
+      "id": "pair_01",
+      "meter": "kamil",
+      "meter_ar": "الكامل",
+      "rawi": "ق",
+      "haraka": "kasra",
+      "label": "الكامل + القاف المكسورة"
+    },
+    {
+      "id": "pair_02",
+      "meter": "tawil",
+      "meter_ar": "الطويل",
+      "rawi": "س",
+      "haraka": "damma",
+      "label": "الطويل + السين المضمومة"
+    },
+    {
+      "id": "pair_03",
+      "meter": "basit",
+      "meter_ar": "البسيط",
+      "rawi": "د",
+      "haraka": "sukun",
+      "label": "البسيط + الدال الساكنة"
+    },
+    {
+      "id": "pair_04",
+      "meter": "wafir",
+      "meter_ar": "الوافر",
+      "rawi": "ن",
+      "haraka": "fatha",
+      "label": "الوافر + النون المفتوحة"
+    },
+    {
+      "id": "pair_05",
+      "meter": "khafif",
+      "meter_ar": "الخفيف",
+      "rawi": "ب",
+      "haraka": "kasra",
+      "label": "الخفيف + الباء المكسورة"
+    },
+    {
+      "id": "pair_06",
+      "meter": "mutaqarib",
+      "meter_ar": "المتقارب",
+      "rawi": "ع",
+      "haraka": "damma",
+      "label": "المتقارب + العين المضمومة"
+    },
+    {
+      "id": "pair_07",
+      "meter": "ramal",
+      "meter_ar": "الرمل",
+      "rawi": "ت",
+      "haraka": "kasra",
+      "label": "الرمل + التاء المكسورة"
+    },
+    {
+      "id": "pair_08",
+      "meter": "rajaz",
+      "meter_ar": "الرجز",
+      "rawi": "ك",
+      "haraka": "fatha",
+      "label": "الرجز + الكاف المفتوحة"
+    }
+  ],
+  "heldout_full_rhymes": [
+    {
+      "rawi": "ظ",
+      "name": "الظاء",
+      "reason": "held-out full rhyme across all meters"
+    },
+    {
+      "rawi": "ض",
+      "name": "الضاد",
+      "reason": "held-out full rhyme across all meters"
+    }
+  ]
+}

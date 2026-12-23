@@ -1,0 +1,166 @@
+{
+  "dataset": {
+    "total_cases": 227,
+    "valid_gold_verses": 187,
+    "broken_negative_controls": 40,
+    "meters_covered": 16
+  },
+  "verifier_train": {
+    "valid_meter_recall_pct": 100.0,
+    "valid_meter_recall_frac": "187/187",
+    "blind_meter_match_pct": 100.0,
+    "broken_specificity_pct": 97.5,
+    "broken_specificity_frac": "39/40",
+    "overall_accuracy_pct": 99.56,
+    "rawi_extraction_acc_pct": 99.47,
+    "latency_ms_per_bayt": 0.2
+  },
+  "verifier_eval": {
+    "valid_meter_recall_pct": 100.0,
+    "valid_meter_recall_frac": "187/187",
+    "blind_meter_match_pct": 100.0,
+    "broken_specificity_pct": 97.5,
+    "broken_specificity_frac": "39/40",
+    "overall_accuracy_pct": 99.56,
+    "rawi_extraction_acc_pct": 99.47,
+    "latency_ms_per_bayt": 0.279
+  },
+  "inter_verifier_agreement": {
+    "binary_agreement_pct": 100.0,
+    "exact_meter_agreement_pct": 100.0,
+    "cohen_kappa": 1.0
+  },
+  "poem_checks": {
+    "valid_poem_integrity": true,
+    "itaa_detection": true,
+    "iqwaa_detection": true,
+    "copy_penalty_minus_1": true
+  },
+  "per_meter_breakdown": {
+    "basit": {
+      "total": 30,
+      "train_ok": 30,
+      "eval_ok": 30,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "hazaj": {
+      "total": 6,
+      "train_ok": 6,
+      "eval_ok": 6,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "kamil": {
+      "total": 21,
+      "train_ok": 21,
+      "eval_ok": 21,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "khafif": {
+      "total": 12,
+      "train_ok": 12,
+      "eval_ok": 12,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "madid": {
+      "total": 5,
+      "train_ok": 5,
+      "eval_ok": 5,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "mudari": {
+      "total": 4,
+      "train_ok": 4,
+      "eval_ok": 4,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "mujtath": {
+      "total": 5,
+      "train_ok": 5,
+      "eval_ok": 5,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "munsarih": {
+      "total": 5,
+      "train_ok": 5,
+      "eval_ok": 5,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "muqtadab": {
+      "total": 5,
+      "train_ok": 5,
+      "eval_ok": 5,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "mutadarak": {
+      "total": 6,
+      "train_ok": 6,
+      "eval_ok": 6,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "mutaqarib": {
+      "total": 12,
+      "train_ok": 12,
+      "eval_ok": 12,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "rajaz": {
+      "total": 7,
+      "train_ok": 7,
+      "eval_ok": 7,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "ramal": {
+      "total": 8,
+      "train_ok": 8,
+      "eval_ok": 8,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "sari": {
+      "total": 6,
+      "train_ok": 6,
+      "eval_ok": 6,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "tawil": {
+      "total": 33,
+      "train_ok": 33,
+      "eval_ok": 33,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    },
+    "wafir": {
+      "total": 22,
+      "train_ok": 22,
+      "eval_ok": 22,
+      "train_pct": 100.0,
+      "eval_pct": 100.0
+    }
+  },
+  "mismatches_count": 0,
+  "broken_false_positives_count": 1,
+  "mismatches": [],
+  "broken_false_positives": [
+    {
+      "id": "gold_broken_032",
+      "error_type": "subtle_dropped_al",
+      "train_valid": true,
+      "train_meter": "tawil",
+      "eval_valid": true,
+      "eval_meter": "tawil"
+    }
+  ]
+}

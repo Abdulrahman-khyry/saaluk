@@ -1,0 +1,235 @@
+{
+  "schema": "saaluk-runtime-config/1",
+  "source": "Sa'luk v2.5 local desktop app source in app/ (app.py, server.py, core/inference.py, core/model.py, web/app.js, web/index.html); no weights, lexicon or raw data are bundled",
+  "license_note": "Code (src/, app/, scripts/, tests/, examples/): AGPL-3.0-or-later. Eval/benchmark, tokenizer, docs and Hugging Face model weights: CC-BY-NC-SA-4.0. See NOTICE.",
+  "model": {
+    "architecture": "ArabicLLM (14 layers, d_model=768, 12 heads, SwiGLU d_ff=2048, RoPE max_seq_len=1024, RMSNorm, tied embeddings)",
+    "vocab_size": 36864,
+    "max_seq_len": 1024,
+    "total_params": 127424256,
+    "non_embedding_params": 99112704,
+    "checkpoints": {
+      "poetry": {
+        "filename": "v25_phase3_ep2.pt",
+        "huggingface_variant": "poetry/",
+        "step": 514,
+        "recorded_val_sft_loss": 2.4977253618694486,
+        "weights_in_zip": false
+      },
+      "chat": {
+        "filename": "v25_chat_v2_ep3.pt",
+        "huggingface_variant": "chat/",
+        "step": 1647,
+        "recorded_val_sft_loss": 2.6253847694396972,
+        "weights_in_zip": false
+      },
+      "base": {
+        "filename": "v25_phase2_r2_end.pt",
+        "huggingface_variant": "base/",
+        "step": 514,
+        "recorded_val_loss": 3.6537831723690033,
+        "recorded_m2_val_loss": 2.508792970329523,
+        "weights_in_zip": false
+      }
+    }
+  },
+  "device_and_dtype": {
+    "device_auto": "cuda if available else cpu",
+    "dtype_auto_cuda_bf16_supported": "bfloat16",
+    "dtype_auto_cuda_without_bf16": "float16",
+    "dtype_auto_cpu": "float32",
+    "kv_cache": true,
+    "lazy_load_optional_checkpoints": ["chat", "base"],
+    "optional_checkpoints_use_main_model_device_and_dtype": true
+  },
+  "request_behavior": {
+    "endpoint": "/api/chat/stream",
+    "payload_fields": ["message", "history", "config"],
+    "history_ignored": true,
+    "ui_config_fields_sent": ["mode", "meter", "rawi", "bayts", "max_new_tokens", "temperature"],
+    "ui_sends_top_p": false,
+    "ui_sends_seed": false,
+    "seed_optional_in_python_config": true
+  },
+  "modes": {
+    "poetry": {
+      "checkpoint": "v25_phase3_ep2.pt",
+      "prompt_format": "<|bahr:{meter}|> <|rawi:{rawi}|>\n",
+      "bayt_format": "{sadr}  {ajuz}",
+      "bayt_separator": "\n",
+      "meters": ["tawil", "kamil", "basit", "wafir", "mutaqarib", "madid", "hazaj", "ramal", "khafif", "rajaz"],
+      "rawis": ["م", "ب", "ر", "ل", "ن", "د", "ق", "ع", "س", "ت", "ح", "ف"],
+      "defaults": {
+        "meter": "tawil",
+        "rawi": "م",
+        "bayts": 4,
+        "bayts_ui_range": [1, 10],
+        "temperature": 0.85,
+        "temperature_engine_range": [0.1, 1.5],
+        "temperature_ui_range": [0.3, 1.2],
+        "temperature_ui_step": 0.05,
+        "top_p": 0.95,
+        "top_p_request_ignored": true,
+        "seed": null,
+        "seed_ui_exposed": false,
+        "max_new_tokens": "parsed and clamped to 16..512, but ignored in poetry mode; per-hemistich cap is fixed at 24",
+        "message_ignored": true,
+        "ui_default_prompt": "قصيدة {bayts} أبيات · {meter} · قافية {rawi} (display/history only; not sent to the model)"
+      },
+      "branched_search": {
+        "batch_size_cuda": 32,
+        "batch_size_cpu": 16,
+        "max_sadr_batches": 6,
+        "max_good_sadrs": 4,
+        "max_ajuz_batches_per_good_sadr": 3,
+        "max_candidates": 6,
+        "max_new_tokens_per_hemistich": 24,
+        "sadr_stop_strings": ["  ", "\n"],
+        "ajuz_stop_strings": ["\n"],
+        "sampling": {
+          "temperature": 0.85,
+          "top_p": 0.95,
+          "top_k": null
+        },
+        "lexicon_filter": false,
+        "bundled_lexicon": false,
+        "split_ok_filter": true,
+        "verifier": {
+          "sadr": "syllabify_arabic_line + closest_meter_distance == 0",
+          "bayt": "evaluate_bayt(sadr, ajuz, target_meter=meter): valid and detected_meter == meter and rawi == rawi"
+        },
+        "post_verifier_hard_filters": {
+          "iqwaa": "rawi vowel (analyze_qafiya haraka) must equal the poem's accepted rawi vowel",
+          "itaa": "normalized final rhyme word (norm_word) must not repeat within the poem",
+          "ha_wasl": "pronoun-ha ending consistency across the poem"
+        },
+        "strict_rhyme_default": true,
+        "rerank": {
+          "score": "mean token logprob(prompt + bayt) - repetition_penalty(bayt, prev_words)",
+          "sadr_ajuz_overlap": "frac > 0.35 ? 2.0 * frac : 0.5 * frac",
+          "cross_bayt_prev_words_weight": 0.5
+        },
+        "stops_early_if_no_valid_bayt": true
+      },
+      "reported_benchmark_protocol_defaults": {
+        "note": "BranchedConfig() defaults matching branched_poetry_v3.py (author-reported 100/100 run); the app uses 6 sadr batches and 3 ajuz batches instead of 4 and 2. The final release bundles no lexicon; the saved 'lex' run used the author's external lexicon, the saved 'none' run disabled it.",
+        "batch_size": 32,
+        "max_sadr_loops": 4,
+        "max_good_sadrs": 4,
+        "max_ajuz_loops": 2,
+        "max_candidates": 6,
+        "max_new_tokens_per_hemistich": 24,
+        "temperature": 0.85,
+        "top_p": 0.95,
+        "use_lexicon": false,
+        "external_lexicon_optional": true
+      },
+      "saved_branched_results": {
+        "file": "eval/results/branched_results.json",
+        "summary": "eval/results/branched_results_summary.json",
+        "results": "100/100 with the author's lexicon filter ('lex') and 100/100 without it ('none'); post-hoc independent ArudVerifier re-verification 200/200"
+      }
+    },
+    "chat": {
+      "checkpoint": "v25_chat_v2_ep3.pt",
+      "prompt_template": {
+        "user_token_id": 36780,
+        "user_token": "<|fim_prefix|>",
+        "assistant_token_id": 36782,
+        "assistant_token": "<|fim_suffix|>",
+        "sequence": "[36780] + encode('\n' + user_text + '\n') + [36782] + encode('\n')"
+      },
+      "fixed_generation_config": {
+        "temperature": 0.5,
+        "top_p": 0.85,
+        "top_k": 40,
+        "repetition_penalty": 1.12,
+        "repetition_penalty_window_tokens": 128,
+        "no_repeat_ngram_size": 4,
+        "no_repeat_ngram_scope": "generated_reply_only"
+      },
+      "decoding_order": ["repetition_penalty", "no_repeat_ngram", "temperature", "top_k", "top_p"],
+      "defaults": {
+        "max_new_tokens_engine": 256,
+        "max_new_tokens_ui": 256,
+        "max_new_tokens_engine_range": [16, 512],
+        "max_new_tokens_ui_range": [32, 512],
+        "max_new_tokens_ui_step": 16,
+        "seed": null,
+        "seed_ui_exposed": false,
+        "ui_default_prompt": "مرحباً",
+        "history_ignored": true,
+        "multi_turn_context": false
+      },
+      "limits": {
+        "max_seq_len": 1024,
+        "effective_max_new_tokens": "max(1, min(max_new_tokens, 1016)) (max_seq_len - 8)",
+        "prompt_truncation": "left-truncate encode('\n' + message + '\n') to fit max_seq_len - max_new_tokens - 2 - len(encode('\n'))"
+      },
+      "stop": {
+        "eos_token_id": 2,
+        "stop_token_ids": [36780, 36781, 36782],
+        "stop_strings": ["\nالمستخدم:", "المستخدم:", "\nالمساعد:", "المساعد:"],
+        "stop_reasons": ["eos", "stop_token", "stop_string", "max_tokens", "cancelled"]
+      }
+    },
+    "base": {
+      "checkpoint": "v25_phase2_r2_end.pt",
+      "behavior": "raw continuation of the exact prompt; no meter/rawi header, no verifier, no lexicon filter, no post filters, no repetition penalty, no top_k",
+      "defaults": {
+        "temperature": 0.85,
+        "temperature_engine_range": [0.1, 1.5],
+        "temperature_ui_range": [0.3, 1.2],
+        "temperature_ui_step": 0.05,
+        "top_p": 0.95,
+        "top_p_request_ignored": true,
+        "max_new_tokens_engine": 180,
+        "max_new_tokens_ui": 176,
+        "max_new_tokens_engine_range": [16, 512],
+        "max_new_tokens_ui_range": [32, 400],
+        "max_new_tokens_ui_step": 16,
+        "seed": null,
+        "seed_ui_exposed": false,
+        "ui_default_prompt": "قال الشاعر:",
+        "history_ignored": true
+      },
+      "limits": {
+        "max_seq_len": 1024,
+        "prompt_truncation": "left-truncate prompt ids to fit max_seq_len - max_new_tokens"
+      },
+      "stop": {
+        "reasons": ["eos", "max_tokens", "cancelled"]
+      }
+    }
+  },
+  "huggingface_package_generation_configs": {
+    "note": "Default generation_config.json files in the HF package's variant folders are for direct transformers generate() calls. They are intentionally different from the local app runtime for base and chat in the values recorded below; the poetry headline protocol requires the branched loop in the GitHub package, not one generate() call.",
+    "poetry/": {
+      "do_sample": true,
+      "temperature": 0.85,
+      "top_p": 0.95
+    },
+    "chat/": {
+      "do_sample": true,
+      "temperature": 0.5,
+      "top_p": 0.85,
+      "top_k": 40,
+      "repetition_penalty": 1.12,
+      "no_repeat_ngram_size": 4,
+      "max_new_tokens": 200
+    },
+    "base/": {
+      "do_sample": true,
+      "temperature": 0.8,
+      "top_p": 0.9,
+      "repetition_penalty": 1.08
+    }
+  },
+  "notes": [
+    "No model weights are included in either final ZIP; no lexicon, raw corpus, tokenized .bin or SFT JSONL is included.",
+    "The HF package provides self-contained variant folders (base/, poetry/, chat/) with config.json, remote-code architecture files, tokenizer files and generation_config.json. Convert v25_phase2_r2_end.pt, v25_phase3_ep2.pt and v25_chat_v2_ep3.pt to model.safetensors in the matching folder before uploading if weights are to be published.",
+    "generate_raw() in the Python package is single-shot raw sampling from the poetry checkpoint; it is not the app's base mode (which uses v25_phase2_r2_end.pt).",
+    "BranchedConfig() defaults reproduce the author-reported protocol (4/2 loops, no lexicon); app poetry runtime uses 6/3 loops with device-adaptive batch size (32 CUDA / 16 CPU) and hard post-verifier iqwaa/itaa/ha-wasl filters.",
+    "The app UI sends max_new_tokens and temperature for every mode, but the engine ignores max_new_tokens and message in poetry mode, fixes top_p at 0.95 in poetry/base, and overrides temperature/top_p/top_k/repetition settings with CHAT_GENERATION_CONFIG in chat mode."
+  ]
+}

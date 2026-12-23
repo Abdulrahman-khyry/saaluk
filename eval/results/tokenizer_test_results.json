@@ -1,0 +1,168 @@
+{
+  "tests": {
+    "vocab_alignment_and_mod64": "PASS",
+    "special_tokens_96": "PASS",
+    "zero_byte_fallback": "PASS",
+    "lossless_round_trip_100pct": "PASS",
+    "vocalized_poetry_fertility_gate_le_3": "PASS",
+    "unvocalized_prose_zero_regression": "PASS",
+    "rhyme_rawi_protection_100plus": "PASS",
+    "seven_phonetic_phenomena_and_wug": "PASS",
+    "m2_embedding_init_map_coverage": "PASS"
+  },
+  "metrics": {
+    "byte_fallback_count": 0,
+    "round_trip_tested": 392,
+    "round_trip_exact": 392,
+    "round_trip_pct": 100.0,
+    "poetry_verses_tested": 187,
+    "poetry_words_tested": 1754,
+    "hybrid_vocalized_poetry_fertility": 2.8911,
+    "v2_baseline_vocalized_poetry_fertility": 6.8626,
+    "compression_gain_vs_v2_vocalized": 2.374,
+    "avg_tokens_per_bayt_hybrid": 27.12,
+    "avg_tokens_per_bayt_v2_baseline": 64.37,
+    "est_bayts_per_1024_ctx_hybrid": 37.8,
+    "hybrid_vocalized_prose_fertility": 3.613,
+    "v2_baseline_vocalized_prose_fertility": 7.7833,
+    "poetry_byte_fallback_count": 0,
+    "unvocalized_prose_lines": 238,
+    "unvocalized_prose_words": 1585,
+    "hybrid_unvocalized_prose_fertility": 1.4101,
+    "v2_baseline_unvocalized_prose_fertility": 1.4101,
+    "unvocalized_exact_id_match_pct": 100.0,
+    "rhyme_words_tested": 105,
+    "rhyme_exact_terminal_match": 105,
+    "rhyme_terminal_consistency_pct": 100.0,
+    "m2_init_map_vocalized_covered": "4000/4000"
+  },
+  "phenomena_showcase": {
+    "short_sukun": {
+      "text": "قَلْبُ",
+      "hybrid_pieces": [
+        "قَلْ",
+        "بُ"
+      ],
+      "hybrid_count": 2,
+      "v2_baseline_count": 6
+    },
+    "madd_dagger_alif_fariqa": {
+      "text": "هٰذَا آمَالُ كَتَبُوا",
+      "hybrid_pieces": [
+        "هٰ",
+        "ذَا",
+        " آ",
+        "مَا",
+        "لُ",
+        " كَ",
+        "تَ",
+        "بُوا"
+      ],
+      "hybrid_count": 8,
+      "v2_baseline_count": 16
+    },
+    "shadda_solar": {
+      "text": "مَدَّ وَالشَّمْسُ",
+      "hybrid_pieces": [
+        "مَ",
+        "دَّ",
+        " وَ",
+        "ال",
+        "شَّ",
+        "مْ",
+        "سُ"
+      ],
+      "hybrid_count": 7,
+      "v2_baseline_count": 14
+    },
+    "tanwin": {
+      "text": "عَلَمٌ عِلْمًا فَتًى",
+      "hybrid_pieces": [
+        "عَ",
+        "لَ",
+        "مٌ",
+        " عِلْ",
+        "مًا",
+        " فَ",
+        "تًى"
+      ],
+      "hybrid_count": 7,
+      "v2_baseline_count": 18
+    },
+    "pausa_tags": {
+      "text": "الْعَزَائِمُ <|sadr|> الْمَكَارِمُ <|ajuz|>",
+      "hybrid_pieces": [
+        "الْ",
+        "عَ",
+        "زَا",
+        "ئِ",
+        "مُ",
+        " ",
+        "<|sadr|>",
+        " الْ",
+        "مَ",
+        "كَا",
+        "رِ",
+        "مُ",
+        " ",
+        "<|ajuz|>"
+      ],
+      "hybrid_count": 14,
+      "v2_baseline_count": 34
+    },
+    "ishba_sila": {
+      "text": "بِهِۦ لَهُۥ",
+      "hybrid_pieces": [
+        "بِ",
+        "هِۦ",
+        " لَ",
+        "هُۥ"
+      ],
+      "hybrid_count": 4,
+      "v2_baseline_count": 10
+    },
+    "wasl_hamza": {
+      "text": "فِي الْبَيْتِ وَالْقَمَرِ وَاسْتَقْبَلَ",
+      "hybrid_pieces": [
+        "فِي",
+        " الْ",
+        "بَيْ",
+        "تِ",
+        " وَ",
+        "الْ",
+        "قَ",
+        "مَ",
+        "رِ",
+        " وَ",
+        "ا",
+        "سْ",
+        "تَقْ",
+        "بَ",
+        "لَ"
+      ],
+      "hybrid_count": 15,
+      "v2_baseline_count": 33
+    },
+    "wug_invented": {
+      "text": "سَمَنْدَلُ بَرْقَشٌ قَزْمَرَانُ دَرْفَلٌ",
+      "hybrid_pieces": [
+        "سَ",
+        "مَنْ",
+        "دَ",
+        "لُ",
+        " بَرْ",
+        "قَ",
+        "شٌ",
+        " قَزْ",
+        "مَ",
+        "رَا",
+        "نُ",
+        " دَرْ",
+        "فَ",
+        "لٌ"
+      ],
+      "hybrid_count": 14,
+      "v2_baseline_count": 36
+    }
+  }
+}

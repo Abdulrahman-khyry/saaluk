@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>صعلوك 127M — v2.5</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23059669'/%3E%3Ctext x='32' y='46' font-size='38' text-anchor='middle' fill='white' font-family='Tahoma'%3E%D8%B6%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- الشريط الجانبي (يمين في RTL) -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">ض</div>
+        <div class="brand-text">
+          <h1>صعلوك 127M</h1>
+          <p class="brand-sub">Sa'luk v2.5 · v25_phase3_ep2</p>
+        </div>
+        <button class="icon-btn mobile-only" id="closeSidebarBtn" title="إغلاق القائمة" aria-label="إغلاق القائمة">✕</button>
+      </div>
+
+      <!-- بطاقة حالة الموديل -->
+      <section class="panel status-panel">
+        <div class="panel-head">
+          <span class="panel-title">حالة النموذج المحلي</span>
+          <span class="status-badge loading" id="statusBadge">
+            <span class="dot"></span>
+            <span id="statusBadgeText">جارٍ التحقق...</span>
+          </span>
+        </div>
+        <div class="status-details" id="statusDetails">
+          <div class="kv-row"><span>الملف الرئيسي:</span><strong id="metaFile" dir="ltr">—</strong></div>
+          <div class="kv-row"><span>المعلمات:</span><strong id="metaParams" dir="ltr">127.42M</strong></div>
+          <div class="kv-row"><span>الجهاز / الدقة:</span><strong id="metaDevice" dir="ltr">—</strong></div>
+          <div class="kv-row chat-only hidden"><span>نسخة الشات:</span><strong id="metaChat" dir="ltr">—</strong></div>
+          <div class="kv-row base-only hidden"><span>نسخة base:</span><strong id="metaBase" dir="ltr">—</strong></div>
+          <div class="kv-row"><span>المفردات:</span><strong id="metaVocab" dir="ltr">36,864</strong></div>
+        </div>
+        <div class="status-error hidden" id="statusError"></div>
+        <button class="btn btn-secondary btn-full" id="openLoaderBtn">
+          اختيار / تغيير الأوزان والتوكنايزر
+        </button>
+      </section>
+
+      <!-- بطاقة حدود الموديل بصراحة -->
+      <section class="panel limits-card">
+        <div class="limits-card-head">
+          <span class="warn-icon" aria-hidden="true">⚠</span>
+          <strong>حدود الموديل بصراحة</strong>
+        </div>
+        <p class="limits-summary">
+          نموذج عربي بحثي صغير (<strong>127M</strong> معلمة) بثلاث نسخ: الشعر (وزن وقافية متحققان عروضياً)،
+          الشات (محادثة عامة)، وbase (إكمال خام قبل SFT). المعنى أحياناً مفكك رغم سلامة الوزن،
+          وهو للتجربة لا لأي اعتماد آخر.
+        </p>
+        <button class="btn btn-amber btn-full" id="openLimitsBtn">
+          عرض الحدود الكاملة ونتائج التقييم
+        </button>
+      </section>
+
+      <!-- إعدادات الشعر -->
+      <section class="panel guardrails-panel">
+        <div class="panel-head">
+          <span class="panel-title" id="settingsTitle">إعدادات القصيدة</span>
+        </div>
+        <div class="toggle-row poem-only">
+          <label class="switch-label" for="meterSelect">البحر</label>
+          <select id="meterSelect" class="select-input">
+            <option value="tawil" selected>الطويل</option>
+            <option value="kamil">الكامل</option>
+            <option value="basit">البسيط</option>
+            <option value="wafir">الوافر</option>
+            <option value="mutaqarib">المتقارب</option>
+            <option value="madid">المديد</option>
+            <option value="hazaj">الهزج</option>
+            <option value="ramal">الرمل</option>
+            <option value="khafif">الخفيف</option>
+            <option value="rajaz">الرجز</option>
+          </select>
+        </div>
+        <div class="toggle-row poem-only">
+          <label class="switch-label" for="rawiSelect">القافية (الروي)</label>
+          <select id="rawiSelect" class="select-input">
+            <option value="م" selected>م</option><option value="ب">ب</option>
+            <option value="ر">ر</option><option value="ل">ل</option>
+            <option value="ن">ن</option><option value="د">د</option>
+            <option value="ق">ق</option><option value="ع">ع</option>
+            <option value="س">س</option><option value="ت">ت</option>
+            <option value="ح">ح</option><option value="ف">ف</option>
+          </select>
+        </div>
+        <div class="control-group poem-only">
+          <label for="baytsInput"><span>عدد الأبيات</span><output id="baytsVal" dir="ltr">4</output></label>
+          <input type="range" id="baytsInput" min="1" max="10" step="1" value="4" />
+        </div>
+        <div class="control-group poetry-base-only">
+          <label for="tempInput"><span>الحرارة (Temperature)</span><output id="tempVal" dir="ltr">0.85</output></label>
+          <input type="range" id="tempInput" min="0.3" max="1.2" step="0.05" value="0.85" />
+        </div>
+        <div class="control-group base-only hidden">
+          <label for="maxTokInput"><span>الحد الأقصى للإكمال (توكن)</span><output id="maxTokVal" dir="ltr">176</output></label>
+          <input type="range" id="maxTokInput" min="32" max="400" step="16" value="176" />
+        </div>
+        <div class="chat-only hidden">
+          <p class="limits-summary">إعدادات توليد ثابتة لنسخة الشات (من السيرفر) لتقليل تكرار العبارات:</p>
+          <div class="chat-config-grid" dir="ltr">
+            <span>temperature 0.5</span>
+            <span>top_p 0.85</span>
+            <span>top_k 40</span>
+            <span>repetition_penalty 1.12</span>
+            <span>no_repeat_ngram_size 4</span>
+          </div>
+          <div class="control-group" style="margin-top:8px">
+            <label for="chatMaxTokInput"><span>الحد الأقصى لطول الرد (توكن)</span><output id="chatMaxTokVal" dir="ltr">256</output></label>
+            <input type="range" id="chatMaxTokInput" min="32" max="512" step="16" value="256" />
+          </div>
+          <p class="limits-summary" style="margin-top:8px">نموذج محادثة صغير (127M) قد يخطئ في الحقائق أو يخرج عن الموضوع؛ الإعدادات تقلّل التكرار ولا تمنعه نهائياً.</p>
+        </div>
+        <p class="limits-summary poem-only">كل بيت يمر بالتحقق العروضي، ثم فلاتر صارمة بعد التحقق: <strong>منع الإقواء</strong> (توحيد حركة الروي/المجرى في كل الأبيات) و<strong>منع الإيطاء</strong> (عدم تكرار كلمة القافية) وهاء الوصل. لا يوجد معجم مرفق. التوليد يأخذ وقتاً خاصة على CPU.</p>
+        <p class="limits-summary base-only hidden">نسخة base (<code dir="ltr">v25_phase2_r2_end.pt</code>، قبل Chat SFT) تكمّل النص الذي تكتبه كما هو: بدون وزن ولا قافية ولا فلاتر، والجودة أقل من النسخة المدرّبة.</p>
+      </section>
+    </aside>
+
+    <!-- منطقة المحادثة الرئيسية -->
+    <main class="chat-main">
+      <header class="topbar">
+        <div class="topbar-right">
+          <button class="icon-btn mobile-only" id="openSidebarBtn" title="القائمة والإعدادات" aria-label="القائمة والإعدادات">☰</button>
+          <div>
+            <h2 class="topbar-title" id="topbarTitle">شعر محلي خاص 100%</h2>
+            <p class="topbar-notice" id="topbarNotice">
+              v2.5 · <strong>127M</strong> معلمة · أبيات موزونة مقفاة مشكّلة، المعنى متفاوت
+            </p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <div class="mode-switch" role="tablist" aria-label="وضع التشغيل">
+            <button type="button" class="mode-btn active" id="modePoetryBtn" role="tab" aria-selected="true" title="النسخة الشعرية SFT (v25_phase3_ep2.pt)">شعر</button>
+            <button type="button" class="mode-btn" id="modeChatBtn" role="tab" aria-selected="false" title="نسخة الشات (v25_chat_v2_ep3.pt)">شات</button>
+            <button type="button" class="mode-btn" id="modeBaseBtn" role="tab" aria-selected="false" title="نسخة base قبل Chat SFT — إكمال نصي خام (v25_phase2_r2_end.pt)">base</button>
+          </div>
+          <button class="btn btn-ghost" id="limitsTopBtn" title="حدود الموديل وبطاقة الأداء">حدود الموديل</button>
+          <button class="btn btn-ghost" id="exportChatBtn" title="تصدير المحادثة كملف نصي">تصدير</button>
+          <button class="btn btn-ghost" id="clearChatBtn" title="بدء قصيدة جديدة">قصيدة جديدة</button>
+          <button class="icon-btn" id="themeToggleBtn" title="تبديل الوضع الليلي والنهاري" aria-label="تبديل السمة">☀</button>
+        </div>
+      </header>
+
+      <!-- شريط تحذير صريح أعلى المحادثة -->
+      <div class="honest-banner poem-only" id="honestBanner">
+        <span class="banner-badge">تنبيه شفافية</span>
+        <span class="banner-text">
+          تولّد شعراً مع <strong>Sa'luk v2.5</strong> محلياً على جهازك بلا إنترنت —
+          نموذج صغير بُني من الصفر، كل بيت متحقق منه عروضياً وقافوياً
+          (<span dir="ltr">branched search + verifier + reranking</span>).
+          اختر البحر والقافية وعدد الأبيات ثم اضغط توليد.
+        </span>
+        <button class="banner-more" id="bannerLimitsBtn">التفاصيل</button>
+      </div>
+      <div class="honest-banner chat-banner chat-only hidden" id="chatBanner">
+        <span class="banner-badge">نسخة الشات</span>
+        <span class="banner-text">
+          وضع <strong>المحادثة العربية</strong> (<code dir="ltr">v25_chat_v2_ep3.pt</code>): أسئلة وأجوبة وشرح ومحادثة عامة
+          بإعدادات توليد ثابتة (<code dir="ltr">temp 0.5 · top_p 0.85 · top_k 40 · rep 1.12 · no-repeat-ngram 4</code>).
+        </span>
+        <button class="banner-more" id="chatBannerBackBtn">العودة لوضع الشعر</button>
+      </div>
+      <div class="honest-banner base-banner base-only hidden" id="baseBanner">
+        <span class="banner-badge">نسخة base (قبل Chat SFT)</span>
+        <span class="banner-text">
+          وضع <strong>الإكمال النصي الخام</strong>: النموذج يكمّل ما تكتبه كما هو بدون وزن ولا قافية ولا تحقق عروضي
+          (<code dir="ltr">v25_phase2_r2_end.pt</code> — الأقوى قبل Chat SFT). النتائج أقل جودة من النسخة المدرّبة النهائية.
+        </span>
+        <button class="banner-more" id="baseBannerBackBtn">العودة لوضع الشعر</button>
+      </div>
+
+      <!-- قائمة الرسائل -->
+      <section class="messages" id="messages" aria-live="polite">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-emblem" aria-hidden="true">ض</div>
+          <h3 id="emptyTitle">أهلاً بك في صعلوك المحلي 127M</h3>
+          <p class="empty-desc" id="emptyDesc">
+            نموذج شعر عربي بُني من الصفر (<strong>127.42M</strong> معلمة)
+            بضبط شعري (<code>v25_phase3_ep2.pt</code>) وتشغيل محلي كامل بخصوصية تامة.
+          </p>
+
+          <div class="honest-grid poem-only">
+            <div class="honest-box good">
+              <h4>ما يجيده هذا النموذج</h4>
+              <ul>
+                <li>أبيات موزونة مقفاة (نتيجة معلنة من المؤلف: <code>100/100</code> في اختبار البحث المتفرع مع المعجم و<code>100/100</code> بدونه؛ السجل الخام ضمن حزمة الإصدار وأُعيد التحقق منه آليًا 200/200)</li>
+                <li>تشكيل كامل وتحقق عروضي وقافوي آلي</li>
+                <li>منع الإقواء (توحيد حركة الروي) والإيطاء (تكرار كلمة القافية)</li>
+                <li>تشغيل محلي بلا إنترنت وبخصوصية 100%</li>
+              </ul>
+            </div>
+            <div class="honest-box caution">
+              <h4>حدوده الصريحة (حجم 127M)</h4>
+              <ul>
+                <li>المعنى أحياناً مفكك رغم سلامة الوزن والقافية</li>
+                <li>الوافر والرمل أصعب بحوره وأبطأها توليداً</li>
+                <li>على CPU قصيدة 4 أبيات قد تأخذ دقائق</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="honest-grid single base-only hidden" id="baseEmptyInfo">
+            <div class="honest-box caution">
+              <h4>وضع نسخة base — إكمال نصي خام (قبل Chat SFT)</h4>
+              <ul>
+                <li>اكتب بداية أي نص (جملة، بيت، أو حتى وسوم مثل <code dir="ltr">&lt;|bahr:tawil|&gt;</code>) والنموذج يكمّله كما هو (<code dir="ltr">v25_phase2_r2_end.pt</code>).</li>
+                <li>بدون بحث متفرع أو تحقق عروضي ولا فلاتر إقواء/إيطاء — هذا هو النموذج الخام قبل Chat SFT.</li>
+                <li>مفيد لاستكشاف سلوك النموذج الأساسي؛ الجودة أقل من النسخة المدرّبة النهائية.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="honest-grid chat-only hidden" id="chatEmptyInfo">
+            <div class="honest-box good">
+              <h4>ماذا يجيده وضع الشات؟</h4>
+              <ul>
+                <li>أسئلة وأجوبة عامة، شرح مبسط، أفكار ونصوص قصيرة</li>
+                <li>إعدادات توليد ثابتة: <code dir="ltr">temp 0.5</code>، <code dir="ltr">top_p 0.85</code>، <code dir="ltr">top_k 40</code>، <code dir="ltr">rep 1.12</code>، <code dir="ltr">no-repeat 4-gram</code></li>
+                <li>رد واحد لكل رسالة (بدون سياق متعدد الأدوار) ويعمل محلياً بخصوصية تامة</li>
+              </ul>
+            </div>
+            <div class="honest-box caution">
+              <h4>حدود نسخة الشات</h4>
+              <ul>
+                <li>نموذج 127M صغير: قد يخطئ في الحقائق أو يهلوس</li>
+                <li>قد يكرر أو يخرج عن الموضوع رغم عقوبة التكرار ومنع الـ4-gram</li>
+                <li>لقصائد موزونة مقفاة استخدم وضع «شعر» بدلاً منه</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="starters poem-only">
+            <span class="starters-label">جرّب بحراً:</span>
+            <div class="starter-chips">
+              <button class="starter-chip" data-meter="tawil">الطويل</button>
+              <button class="starter-chip" data-meter="kamil">الكامل</button>
+              <button class="starter-chip" data-meter="basit">البسيط</button>
+              <button class="starter-chip" data-meter="khafif">الخفيف</button>
+              <button class="starter-chip" data-meter="mutaqarib">المتقارب</button>
+            </div>
+          </div>
+
+          <div class="starters chat-only hidden" id="chatStarters">
+            <span class="starters-label">جرّب سؤالاً:</span>
+            <div class="starter-chips">
+              <button class="chat-starter-chip" data-prompt="عرّفني بنفسك">عرّفني بنفسك</button>
+              <button class="chat-starter-chip" data-prompt="ما هي عاصمة مصر؟">ما هي عاصمة مصر؟</button>
+              <button class="chat-starter-chip" data-prompt="اكتب بيت شعر عن الأمل">بيت شعر عن الأمل</button>
+              <button class="chat-starter-chip" data-prompt="اشرح لي أهمية القراءة في خمس نقاط">أهمية القراءة</button>
+              <button class="chat-starter-chip" data-prompt="اكتب لي رسالة ترحيب قصيرة لصديق">رسالة ترحيب</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- صندوق الإدخال -->
+      <footer class="composer-wrap">
+        <form class="composer" id="chatForm">
+          <textarea
+            id="promptInput"
+            rows="1"
+            placeholder="اضغط توليد، أو اكتب أي شيء (لا يؤثر في القصيدة)..."
+            autocomplete="off"
+          ></textarea>
+          <button type="submit" class="btn btn-primary send-btn" id="sendBtn">توليد</button>
+          <button type="button" class="btn btn-danger stop-btn hidden" id="stopBtn">إيقاف</button>
+        </form>
+        <div class="composer-meta">
+          <span id="activeGuardrailsLine" dir="ltr">tawil · rawi م · 4 bayts · temp 0.85</span>
+          <span>البيانات تبقى محلياً على جهازك فقط</span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- نافذة حدود الموديل وبطاقة الأداء -->
+  <div class="modal-backdrop hidden" id="limitsModal" role="dialog" aria-modal="true" aria-labelledby="limitsModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="limitsModalTitle">بطاقة النموذج وحدوده الصريحة</h3>
+        <button class="icon-btn" data-close-modal="limitsModal" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="modal-body" id="limitsModalBody">
+        <div class="metrics-grid" id="benchmarksGrid"></div>
+        <div class="modal-section">
+          <h4>حدود الموديل بكل صراحة (اقرأ قبل الاستخدام)</h4>
+          <ul class="limits-list" id="honestLimitsList"></ul>
+        </div>
+        <div class="modal-section">
+          <h4>كيف يولّد؟</h4>
+          <p class="modal-note">
+            <strong>وضع الشعر:</strong> بحث متفرع: يصطاد صدوراً موزونة ثم أعجازاً مقفاة، يفلتر بتقطيع الكلمة وحدودها،
+            يتحقق عروضياً وقافوياً، يختار الأعلى احتمالاً مع عقوبة تكرار، ثم يطبّق فلاتر <strong>الإقواء</strong>
+            (توحيد حركة الروي/المجرى في كل أبيات القصيدة) و<strong>الإيطاء</strong> (منع تكرار كلمة القافية) وهاء الوصل.
+            النتيجة المعلنة من المؤلف: 100/100 بيت موزون مقفى لكل وضع (مع المعجم وبدونه)؛ السجل الخام للطلبات ضمن <code dir="ltr">eval/results/branched_results.json</code> وأُعيد التحقق منه آليًا (200/200).<br>
+            <strong>وضع الشات:</strong> قالب <code dir="ltr">v25_chat_v2_ep3.pt</code> بإعدادات ثابتة
+            (<code dir="ltr">temperature=0.5, top_p=0.85, top_k=40, repetition_penalty=1.12, no_repeat_ngram_size=4</code>)
+            مع إيقاف عند نهاية الرد.<br>
+            <strong>وضع base:</strong> إكمال نصي خام بنسخة <code dir="ltr">v25_phase2_r2_end.pt</code> قبل Chat SFT بدون قيود وزن أو قافية.
+          </p>
+        </div>
+        <div class="modal-section">
+          <h4>المعمارية المطابقة لكود التدريب</h4>
+          <p class="modal-note" dir="ltr" id="archSpecText">
+            Llama/Qwen-style ArabicLLM · 127,424,256 params · 14 layers · d_model=768 · 12 heads · SwiGLU d_ff=2048 · RoPE (ctx=1024) · RMSNorm · Tied embeddings · 36,864 hybrid vocab
+          </p>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-primary" data-close-modal="limitsModal">فهمت، متابعة</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- نافذة تحميل ملفات الأوزان والتوكنايزر -->
+  <div class="modal-backdrop hidden" id="loaderModal" role="dialog" aria-modal="true" aria-labelledby="loaderModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3 id="loaderModalTitle">تحميل ملفات الموديل والتوكنايزر</h3>
+        <button class="icon-btn" data-close-modal="loaderModal" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">
+          ضع ملف أوزان الشعر (<code>v25_phase3_ep2.pt</code>) وملف التوكنايزر
+          (<code>tokenizer-shair-hybrid-36k.json</code>) داخل مجلد <code>model/</code> بجوار التطبيق للتحميل التلقائي،
+          ومعهما اختيارياً أوزان الشات (<code>v25_chat_v2_ep3.pt</code>) و/أو نسخة base
+          (<code>v25_phase2_r2_end.pt</code>) — تُكتشف تلقائياً وتُحمّل كسولاً عند أول استخدام.
+          أو حدّد ملفي الشعر والتوكنايزر يدوياً من هنا:
+        </p>
+
+        <div class="field-group">
+          <label for="modelPathInput">مسار ملف الأوزان (.pt / .safetensors)</label>
+          <div class="input-with-btn">
+            <input type="text" id="modelPathInput" dir="ltr" placeholder="model/v25_phase3_ep2.pt" />
+            <button type="button" class="btn btn-secondary" id="browseModelBtn">استعراض</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="tokPathInput">مسار ملف التوكنايزر (.json)</label>
+          <div class="input-with-btn">
+            <input type="text" id="tokPathInput" dir="ltr" placeholder="model/tokenizer-shair-hybrid-36k.json" />
+            <button type="button" class="btn btn-secondary" id="browseTokBtn">استعراض</button>
+          </div>
+        </div>
+
+        <div class="two-cols">
+          <div class="field-group">
+            <label for="deviceSelect">جهاز التشغيل</label>
+            <select id="deviceSelect" class="select-input">
+              <option value="auto" selected>تلقائي (GPU إن وُجد، وإلا CPU)</option>
+              <option value="cpu">معالج CPU</option>
+              <option value="cuda">بطاقة رسومية CUDA GPU</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="dtypeSelect">دقة الحساب</label>
+            <select id="dtypeSelect" class="select-input">
+              <option value="auto" selected>تلقائي (bf16 على GPU / fp32 سريع على CPU)</option>
+              <option value="bf16">bf16 (ذاكرة أقل ~250MB)</option>
+              <option value="fp32">fp32 (توافق وأداء CPU مثالي)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="status-error hidden" id="loaderError"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close-modal="loaderModal">إلغاء</button>
+        <button class="btn btn-primary" id="confirmLoadBtn">تحميل النموذج الآن</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

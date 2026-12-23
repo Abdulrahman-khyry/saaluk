@@ -1,0 +1,45 @@
+{
+  "schema": "saaluk-branched-results-summary/1",
+  "results_file": "branched_results.json",
+  "sha256": "2ed23a0d2b1276b49267bf50e2f1eb55edf7e7035f04cd39c0a046e74114e649",
+  "modes": {
+    "lex": {
+      "requests": 100,
+      "found_nonempty": 100,
+      "unique_meter_rawi_pairs": 68,
+      "mean_sadr_tries": 31.76,
+      "mean_ajuz_tries": 21.27,
+      "max_sadr_tries": 128,
+      "max_ajuz_tries": 129,
+      "mean_good_sadrs": 3.99
+    },
+    "none": {
+      "requests": 100,
+      "found_nonempty": 100,
+      "unique_meter_rawi_pairs": 68,
+      "mean_sadr_tries": 27.58,
+      "mean_ajuz_tries": 12.11,
+      "max_sadr_tries": 128,
+      "max_ajuz_tries": 56,
+      "mean_good_sadrs": 3.97
+    }
+  },
+  "verification": {
+    "verifier": "arabic_poetry.verifier.ArudVerifier",
+    "rule": "split found on double space; evaluate_bayt(sadr, ajuz, target_meter=meter) valid and detected_meter == meter and rawi == rawi",
+    "total_requests": 200,
+    "verified_valid_meter_and_rawi": 200,
+    "verified_per_mode": {
+      "lex": 100,
+      "none": 100
+    },
+    "note": "Post-hoc independent re-verification of the saved strings during release packaging; the generation runs themselves were not re-executed on CPU and are not claimed to be reproduced."
+  },
+  "same_meter_rawi_sequence_in_both_modes": true,
+  "provenance": [
+    "Raw per-request author-reported results for the branched meter+rawi experiment (100 requests per mode).",
+    "Mode 'lex' used the author's lexicon filter; mode 'none' disabled it. The final release code does not bundle or require a lexicon (optional external lexicon only).",
+    "Keys per request: meter, rawi, found, good_sadrs, sadr_tries, ajuz_tries. No internal paths or secrets are present in the JSON.",
+    "Max sadr tries 128 and good_sadrs <= 4 match the reference BranchedConfig defaults (batch 32, 4 sadr batches, 2 ajuz batches), not the wider 6/3 local-app search."
+  ]
+}

@@ -1,0 +1,23 @@
+# Extra dependencies for scripts/ only (training + data preparation).
+# The core package needs just requirements.txt. Install both for script work:
+#   pip install -r requirements.txt -r requirements-scripts.txt
+#
+# Derived from the actual imports in scripts/:
+#   numpy           training scripts, build_sft, build_contiguous_segments,
+#                   diacritize_and_verify_poetry
+#   pyarrow         clean_and_filter_ashaar (parquet input)
+#   onnxruntime     diacritize_and_verify_poetry (tashkeel model; that script
+#                   is a historical reference, see scripts/README.md)
+#   datasets        build_one_billion_mix (streaming upstream sources)
+#   huggingface_hub build_one_billion_mix, diacritize_hindawi
+#   tokenizers      tokenizer/data-prep scripts (also a core dependency)
+#   safetensors     convert_checkpoint.py (also a core dependency)
+#   torch           training scripts (also a core dependency)
+numpy>=1.24
+pyarrow>=14
+onnxruntime>=1.17
+datasets>=2.19
+huggingface_hub>=0.23
+tokenizers>=0.19
+safetensors>=0.4
+torch>=2.1

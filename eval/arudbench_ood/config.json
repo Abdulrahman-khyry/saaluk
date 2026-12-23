@@ -1,0 +1,44 @@
+{
+  "benchmark_name": "ArudBench-OOD",
+  "version": "1.0.0-m0-sealed",
+  "sealed_before_training": true,
+  "total_tasks": 400,
+  "suite_counts": {
+    "suite1_heldout_poets": 80,
+    "suite2_compositional_ood": 80,
+    "suite3_modern_topics": 100,
+    "suite4_wug_prosody": 60,
+    "suite5_long_poem_endurance": 80
+  },
+  "isolation_policy": {
+    "heldout_poets_count": 64,
+    "heldout_compositional_pairs_count": 8,
+    "heldout_full_rhymes": [
+      "ظ",
+      "ض"
+    ],
+    "zero_leakage_requirement": "0.0% overlap via exact/hemistich/5-gram/poet/pair LeakageGuard",
+    "evaluator_engine": "verifier_eval (strictly independent from verifier_train)"
+  },
+  "victory_scorecard_thresholds": {
+    "novel_valid_bayt_raw_pass1_124m": 75.0,
+    "novel_valid_bayt_raw_pass1_280m": 85.0,
+    "margin_over_frontier_giant_pct_pts": 20.0,
+    "guided_k8_10bayt_full_poem_integrity": 95.0,
+    "wug_and_compositional_ood_124m": 65.0,
+    "wug_and_compositional_ood_280m": 80.0,
+    "max_hemistich_copy_pct": 3.0,
+    "max_4gram_overlap": 0.35,
+    "min_novelty_edit_distance": 0.35,
+    "max_train_vs_eval_verifier_gap_pct": 4.0
+  },
+  "sha256_checksums": {
+    "heldout_poets.json": "b8ffa103ddc0bac35bab18deb26bb32f2c46356e861942e6104d644771fb3e68",
+    "heldout_pairs.json": "53f961bf872cd59201b205d939f0e6660b28244258bcfbf49152df40415ee2fc",
+    "tasks/suite1_heldout_poets.jsonl": "293ab2bac063d61b4e11aac4661e239e926d284c57085b450ddf4139de8a5218",
+    "tasks/suite2_compositional_ood.jsonl": "25726183bb75e0bda6dd83da38e6a4ea6a47a21078d5907c55add6125128cdd5",
+    "tasks/suite3_modern_topics.jsonl": "8fb37dfeb7c06a379455de15efb2b79964126da0afa4c6608b058f8930052dc3",
+    "tasks/suite4_wug_prosody.jsonl": "75b4349495f9423a98f7e1a05459e42869db1484ce74ae6fc94b7693eb09d034",
+    "tasks/suite5_long_poem_endurance.jsonl": "c262a61ac638c896e1f5d249b834ee30407c1046ace7beae0fe639ffd7427c2c"
+  }
+}

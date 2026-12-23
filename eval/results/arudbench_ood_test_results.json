@@ -1,0 +1,120 @@
+{
+  "status": "PASS",
+  "total_tasks": 400,
+  "suite_counts": {
+    "suite1_heldout_poets": 80,
+    "suite2_compositional_ood": 80,
+    "suite3_modern_topics": 100,
+    "suite4_wug_prosody": 60,
+    "suite5_long_poem_endurance": 80
+  },
+  "sha256_verified_files": 7,
+  "heldout_poets_count": 64,
+  "heldout_poets_leak_in_m0_data": 0,
+  "gold_verses_flagged_by_m1_pair_filter": 6,
+  "leakage_guard_stress_tests": {
+    "heldout_poet_blocked": true,
+    "heldout_pair_blocked": true,
+    "heldout_full_rhyme_blocked": true,
+    "exact_copy_blocked": true,
+    "hemistich_copy_blocked": true,
+    "five_gram_leak_blocked": true,
+    "novel_bayt_accepted": true
+  },
+  "wug_tokenization_benchmark": {
+    "wug_words_tested": 30,
+    "round_trip_pct": 100.0,
+    "hybrid_avg_tokens_per_wug": 3.967,
+    "v2_baseline_avg_tokens_per_wug": 9.867,
+    "compression_gain_on_wug": 2.487,
+    "samples": [
+      {
+        "word": "سَمَنْدَلُ",
+        "hybrid_pieces": [
+          "سَ",
+          "مَنْ",
+          "دَ",
+          "لُ"
+        ],
+        "hybrid_tokens": 4,
+        "v2_tokens": 10
+      },
+      {
+        "word": "بَرْقَشٌ",
+        "hybrid_pieces": [
+          "بَرْ",
+          "قَ",
+          "شٌ"
+        ],
+        "hybrid_tokens": 3,
+        "v2_tokens": 8
+      },
+      {
+        "word": "قَزْمَرَانُ",
+        "hybrid_pieces": [
+          "قَزْ",
+          "مَ",
+          "رَا",
+          "نُ"
+        ],
+        "hybrid_tokens": 4,
+        "v2_tokens": 10
+      },
+      {
+        "word": "دَرْفَلٌ",
+        "hybrid_pieces": [
+          "دَرْ",
+          "فَ",
+          "لٌ"
+        ],
+        "hybrid_tokens": 3,
+        "v2_tokens": 8
+      },
+      {
+        "word": "زَنْقَرِيرُ",
+        "hybrid_pieces": [
+          "زَنْ",
+          "قَ",
+          "رِي",
+          "رُ"
+        ],
+        "hybrid_tokens": 4,
+        "v2_tokens": 10
+      },
+      {
+        "word": "شَمْرَدَلٌ",
+        "hybrid_pieces": [
+          "شَمْ",
+          "رَ",
+          "دَ",
+          "لٌ"
+        ],
+        "hybrid_tokens": 4,
+        "v2_tokens": 10
+      },
+      {
+        "word": "غَرْنَقُوقُ",
+        "hybrid_pieces": [
+          "غَرْ",
+          "نَ",
+          "قُو",
+          "قُ"
+        ],
+        "hybrid_tokens": 4,
+        "v2_tokens": 10
+      },
+      {
+        "word": "صَنْدَلُوسُ",
+        "hybrid_pieces": [
+          "صَنْ",
+          "دَ",
+          "لُو",
+          "سُ"
+        ],
+        "hybrid_tokens": 4,
+        "v2_tokens": 10
+      }
+    ]
+  },
+  "evaluator_dryrun_anticopy_verified": true
+}

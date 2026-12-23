@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this model, code or benchmark, please cite it as below."
+title: "Sa'luk v2.5: A 127M From-Scratch Arabic Poetry LM with a Hybrid Prosodic Tokenizer and Independent Arud Verifier"
+type: software
+authors:
+  - name: "alucardx2010"
+version: "2.5.0"
+date-released: "2026-12-23"
+license: AGPL-3.0-or-later
+repository-code: "https://github.com/Abdulrahman-khyry/saaluk"
+keywords:
+  - arabic
+  - poetry
+  - prosody
+  - arud
+  - language-model
+  - from-scratch
+abstract: >-
+  Inference, prosodic verification, branched generation and evaluation tooling for Sa'luk v2.5, a
+  127.4M-parameter decoder-only Arabic poetry language model trained from scratch with
+  a hybrid 36,864-token prosody-aware tokenizer. Code is licensed AGPL-3.0-or-later;
+  the Hugging Face model package is licensed CC-BY-NC-SA-4.0.

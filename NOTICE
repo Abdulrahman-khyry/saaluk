@@ -1,0 +1,49 @@
+Sa'luk v2.5 (صعلوك)
+Copyright (C) 2026 alucardx2010
+
+License scope
+-------------
+- Code (src/, app/, scripts/, tests/, examples/): AGPL-3.0-or-later.
+  Full text in LICENSE.
+- Evaluation/benchmark (eval/), tokenizer (tokenizer/) and documentation
+  (README.md, TRAINING_RECIPE.md and other docs): CC-BY-NC-SA-4.0.
+  Full text in eval/arudbench_ood/LICENSE.
+- Model weights published on Hugging Face (base/, poetry/, chat/ folders
+  and the model card): CC-BY-NC-SA-4.0.
+
+Third-party training-data sources (attribution)
+-----------------------------------------------
+No raw third-party data is redistributed in this repository. The model was
+trained on data obtained from the sources below; each source remains under
+its own terms, which are NOT replaced by the licenses above. This notice
+records attribution and the license status as declared by each provider at
+the time of use; it is not a claim that every source permits every use.
+
+- HuggingFaceFW/fineweb-2 (arb_Arab) — modern Arabic prose.
+  License: Open Data Commons Attribution License (ODC-BY).
+  Attribution: FineWeb-2 dataset, Hugging Face.
+- wikimedia/wikipedia (20231101.ar) — Arabic Wikipedia.
+  License: CC-BY-SA-3.0 and GFDL.
+  Attribution: Wikipedia authors, via Wikimedia Foundation dumps.
+- MoMonir/shamela_books_text_full — heritage/classical books.
+  A permissive license tag is declared on the dataset card; rights in the
+  underlying book texts vary and are not fully clear.
+- Abdou/arabic-tashkeel-dataset — vocalized Arabic text.
+  MIT per the dataset card; derived buckets may have mixed origins.
+- arbml/Ashaar — Arabic poetry corpus.
+  No explicit license declared on the dataset card.
+- MohamedRashad/arabic-billion-words (Abu El-Khair) — Arabic news.
+  No explicit license declared on the dataset card.
+- Bayanat-Labs/open-arabic-books (Hindawi) — literary prose, diacritized
+  automatically for part of the mix.
+  Hindawi free-book terms; redistribution rights are not clear.
+- ahmadsy/tashkeel-nano-1p1m — diacritization model used by
+  scripts/data_prep/diacritize_hindawi.py. See its upstream model card.
+- sboughorbel/tinystories_dataset_arabic — considered and excluded.
+- arabic_lexicon.txt (777,848 words) — formerly used as an optional
+  lexicon filter; source/license undocumented, therefore NOT included
+  in this release. An external lexicon can be supplied explicitly.
+
+Classical poetry quoted in examples, tests and the benchmark is from
+public-domain classical poets. Generated output may resemble memorized
+classical verses; check quotations before publishing.
