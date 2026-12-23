@@ -1,0 +1,35 @@
+name: tests (no torch)
+
+# Lightweight CI: only the tests that run with pytest + tokenizers.
+# Excluded on purpose:
+#   tests/test_model.py      imports torch (model architecture/KV-cache)
+#   tests/test_generation.py imports arabic_poetry.generation, which
+#                            imports torch at module level
+# Those need the full requirements.txt and, for generation, local weights
+# (ARABIC_POETRY_MODEL); run them locally as documented in README.md.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verifier-tokenizer-results:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test dependencies (no torch)
+        run: pip install pytest "tokenizers>=0.19"
+      - name: Run verifier / tokenizer / benchmark / results tests
+        run: >-
+          python -m pytest -q
+          tests/test_verifier.py
+          tests/test_tokenizer.py
+          tests/test_lexicon.py
+          tests/test_arudbench.py
+          tests/test_branched_results.py
