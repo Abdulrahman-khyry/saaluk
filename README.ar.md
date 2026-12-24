@@ -1,8 +1,10 @@
 # صعلوك v2.5 — الكود والأدوات
 
-[English](README.md) | العربية
+[English](README.md) | العربية | [تجربة مباشرة](https://saaluk.streamlit.app/) | [الأوزان على Hugging Face](https://huggingface.co/alucardx2010/saaluk)
 
 > النسخة الإنجليزية في [`README.md`](README.md) هي الواجهة الدولية للمشروع، وهذه هي النسخة العربية الكاملة.
+
+> **جرّبه مباشرة: [saaluk.streamlit.app](https://saaluk.streamlit.app/)** — شعر وشات وإكمال base والمدقق العروضي المستقل في واجهة واحدة. يعمل على CPU مجاني بنسخة نموذج واحدة في الذاكرة في كل مرة، فأول طلب في أي تبويب يحمّل أوزانه وقد يأخذ التوليد 20–60 ثانية؛ أما المدقق فلا يحتاج أوزانًا ويرد في أجزاء من الثانية. وهناك مرآة مؤقتة على جهاز المؤلف في [demo.saaluk.me](https://demo.saaluk.me/) وقد تكون غير متاحة.
 
 ![صعلوك](assets/saaluk-cover.png)
 

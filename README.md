@@ -1,6 +1,6 @@
 # Sa'luk (صعلوك) v2.5 — code and tools
 
-English | [العربية](README.ar.md) | [Weights on Hugging Face](https://huggingface.co/alucardx2010/saaluk)
+English | [العربية](README.ar.md) | [Weights on Hugging Face](https://huggingface.co/alucardx2010/saaluk) | [Live demo](https://saaluk.streamlit.app/)
 
 ![Sa'luk](assets/saaluk-cover.png)
 
@@ -11,6 +11,8 @@ A real generated bayt (branched protocol, no lexicon, from `eval/results/branche
 > وَأَصْبَحَ فِي الْحَسْنِ مَا بَيْنَنَا &nbsp;&nbsp; وَكَمْ لَوْعَةٍ مِنْ أَصِيبِ الشَّغَبْ
 
 That is branched search + verification + reranking, not one raw sample — and meaning is the model's current ceiling, as stated next.
+
+**Try it live: [saaluk.streamlit.app](https://saaluk.streamlit.app/)** — poetry, chat, base completion and the standalone prosody verifier in one English interface. It runs on a free CPU instance with one model variant in memory at a time, so the first request in a tab loads its weights and generation can take 20–60 seconds; the verifier needs no weights and answers in milliseconds. A temporary mirror on the author's own machine is at [demo.saaluk.me](https://demo.saaluk.me/) and may be offline.
 
 ## Honest limits first
 

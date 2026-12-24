@@ -39,6 +39,7 @@ LOCAL_FILES = {"poetry": "v25_phase3_ep2.pt", "chat": "v25_chat_v2_ep3.pt",
 MAX_BAYTS = 4
 MAX_CHAT_CHARS = 400
 MAX_CHAT_TOKENS = 160
+MAX_CHAT_HISTORY = 20
 MAX_BASE_CHARS = 400
 MIN_BASE_TOKENS = 32
 MAX_BASE_TOKENS = 200
@@ -184,8 +185,18 @@ st.title("📜 Sa'luk 127M (صعلوك)")
 st.caption("A small (127M) Arabic language model for vocalized classical poetry · "
            "[Code](https://github.com/Abdulrahman-khyry/saaluk) · "
            "[Weights](https://huggingface.co/alucardx2010/saaluk)")
-st.caption(f"Model in memory: **{get_engine().slot_mode or 'none'}** — one variant at a time; "
-           "the first request in a tab loads its weights (10–60 s).")
+model_caption = st.empty()
+
+
+def render_model_caption() -> None:
+    # Placeholder re-rendered after each generation; a plain st.caption here would
+    # keep showing the pre-run slot for the whole rerun.
+    model_caption.caption(
+        f"Model in memory: **{get_engine().slot_mode or 'none'}** — one variant at a time; "
+        "first load in a tab takes longer, and generation can take 20–60 s on CPU.")
+
+
+render_model_caption()
 
 tab_poetry, tab_chat, tab_base, tab_verify, tab_about = st.tabs(
     ["🪶 Poetry", "💬 Chat", "✍️ Base completion", "🔍 Prosody verifier", "ℹ️ Limitations"])
@@ -203,10 +214,11 @@ with tab_poetry:
         seed = st.number_input("Seed (0 = random)", 0, 10**6, 0)
     if st.button("Generate poem", type="primary", use_container_width=True):
         box = st.empty()
-        with st.spinner("Generating and verifying… (up to a minute on CPU)"):
+        with st.spinner("Generating and verifying… first load takes longer; generation may take 20–60 s on CPU."):
             text, final = run_stream("", make_cfg("poetry", meter=meter, rawi=rawi, bayts=bayts,
                                                   temperature=temp, seed=seed or None),
                                      lambda t: box.markdown(poem_html(t), unsafe_allow_html=True))
+        render_model_caption()
         if final:
             st.success(f"{final.get('bayts')} verse(s) · {GEN_METER_LABEL.get(final.get('meter'), '')} · "
                        f"rhyme {final.get('rawi')} · {final.get('elapsed_s')} s")
@@ -226,14 +238,16 @@ with tab_chat:
     prompt = st.chat_input("Message in Arabic… (مثال: اهلا، ما هي عاصمة مصر؟)", max_chars=MAX_CHAT_CHARS)
     if prompt and prompt.strip():
         prompt = prompt.strip()[:MAX_CHAT_CHARS]
-        st.session_state.chat.append(("user", prompt))
+        st.session_state.chat = (st.session_state.chat + [("user", prompt)])[-MAX_CHAT_HISTORY:]
         st.chat_message("user").markdown(rtl_html(prompt), unsafe_allow_html=True)
         with st.chat_message("assistant"):
             box = st.empty()
-            text, _ = run_stream(prompt, make_cfg("chat", max_new_tokens=MAX_CHAT_TOKENS),
-                                 lambda t: box.markdown(rtl_html(t + " ▌"), unsafe_allow_html=True))
+            with st.spinner("Generating reply… first load takes longer; generation may take 20–60 s on CPU."):
+                text, _ = run_stream(prompt, make_cfg("chat", max_new_tokens=MAX_CHAT_TOKENS),
+                                     lambda t: box.markdown(rtl_html(t + " ▌"), unsafe_allow_html=True))
             box.markdown(rtl_html(text), unsafe_allow_html=True)
-        st.session_state.chat.append(("assistant", text))
+        render_model_caption()
+        st.session_state.chat = (st.session_state.chat + [("assistant", text)])[-MAX_CHAT_HISTORY:]
 
 # ---------------- Base ----------------
 with tab_base:
@@ -243,10 +257,11 @@ with tab_base:
     if st.button("Continue text", type="primary") and base_prompt.strip():
         p = base_prompt.strip()[:MAX_BASE_CHARS]
         box = st.empty()
-        with st.spinner("Generating…"):
+        with st.spinner("Generating… first load takes longer; generation may take 20–60 s on CPU."):
             run_stream(p, make_cfg("base", max_new_tokens=n_tok),
                        lambda t: box.markdown(f"<div class='rtl'><b>{esc(p)}</b> {esc(t)}</div>",
                                               unsafe_allow_html=True))
+        render_model_caption()
 
 # ---------------- Verifier (no weights) ----------------
 with tab_verify:
