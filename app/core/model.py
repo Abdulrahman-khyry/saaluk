@@ -9,6 +9,7 @@ from __future__ import annotations
 import gc
 import json
 import math
+import struct
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -338,6 +339,38 @@ def _torch_load_cpu(path: Path) -> Any:
         return torch.load(str(path), map_location="cpu")
 
 
+def _is_safetensors_file(path: Path) -> bool:
+    """Sniff the safetensors header instead of trusting the file extension.
+
+    Hugging Face's cache on Linux stores downloads as extensionless blobs
+    (``blobs/<sha256>``) behind a ``model.safetensors`` symlink, and
+    ``Path.resolve()`` follows the symlink, so the suffix is lost. The format
+    itself is unambiguous: an 8-byte little-endian header length followed by a
+    JSON object whose entries carry dtype/shape/data_offsets.
+    """
+    try:
+        with open(path, "rb") as f:
+            prefix = f.read(8)
+            if len(prefix) < 8:
+                return False
+            header_len = struct.unpack("<Q", prefix)[0]
+            if header_len <= 0 or header_len > 100_000_000:
+                return False
+            header = f.read(header_len)
+            if len(header) < header_len:
+                return False
+        meta = json.loads(header.decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(meta, dict):
+        return False
+    entries = [v for k, v in meta.items() if k != "__metadata__"]
+    return bool(entries) and all(
+        isinstance(v, dict) and {"dtype", "shape", "data_offsets"} <= v.keys()
+        for v in entries
+    )
+
+
 def _select_device_and_dtype(
     requested_device: str,
     requested_dtype: str,
@@ -394,7 +427,7 @@ def load_arabic_llm(
     step: Optional[int] = None
     eval_metrics: Dict[str, Any] = {}
 
-    if path.suffix.lower() == ".safetensors":
+    if path.suffix.lower() == ".safetensors" or _is_safetensors_file(path):
         try:
             from safetensors.torch import load_file as load_safetensors
         except ImportError as exc:
