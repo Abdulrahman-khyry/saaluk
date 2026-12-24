@@ -19,6 +19,22 @@ That is branched search + verification + reranking, not one raw sample — and m
 - **Never trust generated factual, religious, heritage or historical claims.** It can hallucinate hadith-like wording, attributions and quotations. Not a knowledge base, and not for fatwa, medical, legal or factual use. It may also reproduce memorized classical verses — check quotations before publishing.
 - **Scope:** fully vocalized classical poetry; the generation protocol covers 10 meters and 12 rawis (the verifier itself covers 16 meters). Not unvocalized prose, dialect, free verse or Nabati poetry. Context is 1,024 tokens. The chat variant can be factually wrong, repetitive or off-topic.
 
+## Sample outputs
+
+Real screenshots from running Sa'luk locally, with no cosmetic selection:
+
+**Poetry — al-Tawil meter, rawi م, 4 bayts:**
+
+![Poetry example](assets/examples/poetry-tawil.png)
+
+**Chat — reply to «اهلا» with a list of Ramadan foods:**
+
+![Chat example](assets/examples/chat-foods.png)
+
+**Base — sermon-style completion from «اذكركم ونفسي بتقوى الله»:**
+
+![Base example](assets/examples/base-sermon.png)
+
 ## What's in this repository
 
 - **Architecture** compatible with Hugging Face `transformers` (`ArabicLLMForCausalLM`), same weight keys as training, plus the **independent prosody verifier** (`src/arabic_poetry/verifier.py`, 16 meters, no heavy dependencies).
