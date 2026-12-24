@@ -1,0 +1,11 @@
+# CPU-only PyTorch from the official CPU wheel index (no CUDA download).
+# The "+cpu" local version exists only on this index, so torch cannot come from PyPI.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.6.0+cpu
+
+# Everything imported by demo/streamlit_app.py and app/core/*
+streamlit==1.41.1
+tokenizers==0.21.0
+safetensors==0.5.2
+huggingface_hub==0.27.1
+numpy==2.2.1
