@@ -1,94 +1,78 @@
-# صعلوك v2.5 — الكود والأدوات
+# Sa'luk (صعلوك) v2.5 — code and tools
 
-![صعلوك](assets/saaluk-cover.png)
+English | [العربية](README.ar.md) | [Weights on Hugging Face](https://huggingface.co/alucardx2010/saaluk)
 
-> **In English:** Sa'luk (صعلوك) v2.5 is a 127.4M-parameter Arabic classical poetry language model trained from scratch, with a hybrid prosody-aware tokenizer (36,864 tokens), an independent arud (prosody) verifier covering 16 meters, and a branched generation protocol that searches, verifies and reranks candidates instead of trusting raw sampling. Code is AGPL-3.0-or-later; weights, benchmark and docs are CC-BY-NC-SA-4.0. The rest of this README is in Arabic.
->
-> مثال بيت مولّد فعليًا بالبروتوكول المتشعّب (بدون معجم، من `eval/results/branched_results.json` قسم `none`، بحر المتقارب وروي الباء، واجتاز إعادة التحقق بالمُدقِّق العروضي المستقل):
->
+![Sa'luk](assets/saaluk-cover.png)
+
+**Sa'luk v2.5** is a 127.4M-parameter Arabic classical poetry language model trained from scratch (`ArabicLLMForCausalLM`, Llama-style decoder-only, 14 layers, `d_model=768`, 12 heads, context 1,024), with a hybrid prosody-aware tokenizer (36,864 tokens), an **independent arud (prosody) verifier covering 16 meters**, and a **branched generation protocol** that searches, verifies and reranks candidates instead of trusting raw sampling. This repository is the code/tools package; the weights are a separate Hugging Face package (see [Variants and weights](#variants-and-weights)).
+
+A real generated bayt (branched protocol, no lexicon, from `eval/results/branched_results.json` section `none`, meter mutaqarib (المتقارب), rawi ب, re-verified by the independent verifier):
+
 > وَأَصْبَحَ فِي الْحَسْنِ مَا بَيْنَنَا &nbsp;&nbsp; وَكَمْ لَوْعَةٍ مِنْ أَصِيبِ الشَّغَبْ
->
-> ده ناتج بحث متشعّب + تحقق + إعادة ترتيب، مش توليد خام من محاولة واحدة — والمعنى هو الحد الأقصى الحالي للنموذج، زي ما هو موضح في [القيود](#القيود).
 
-مستودع الكود والأدوات المرافق ل**صعلوك (Sa'luk) v2.5** — نموذج شعر عربي كلاسيكي 127.4M معامل، مُدرَّب من الصفر. يحتوي على:
+That is branched search + verification + reranking, not one raw sample — and meaning is the model's current ceiling, as stated next.
 
-- **المعمارية** المتوافقة مع Hugging Face `transformers` (`ArabicLLMForCausalLM`) بنفس مفاتيح أوزان التدريب.
-- **المُدقِّق العروضي المستقل** (`verifier.py`) — 16 بحرًا، بدون اعتماديات ثقيلة.
-- **خط التوليد المتشعّب (Branched)** المُستعمل في تجربة الـ100 طلب، وخط تمديد القصائد متعددة الأبيات، والتوليد الخام، و**preset إعدادات التطبيق المحلي** (`runtime_config.json`).
-- **فلاتر صارمة بعد التحقق افتراضيًا** لمنع **الإقواء** (توحيد حركة الروي/المجرى) و**الإيطاء** (عدم تكرار كلمة القافية) وثبات **هاء الوصل**، بدل الاكتفاء بعقوبات في إعادة الترتيب.
-- **بدون معجم مرفق**: لا توجد قائمة `arabic_lexicon.txt` في الحزمة؛ يمكن تمرير معجم خارجي صريح اختياري عبر `--use-lexicon --lexicon-path ...` أو متغير البيئة `ARABIC_LEXICON_PATH`.
-- **ArudBench-OOD** (400 مهمة مختومة) ونتائج المكوّنات والنتائج الخام لتجربة البحث المتفرع.
-- **سكربتات التدريب وإعداد البيانات والفلترة والمُرمِّز** (منقّحة المسارات) ووصفة التدريب الكاملة في [`TRAINING_RECIPE.md`](TRAINING_RECIPE.md).
-- **مصدر التطبيق المحلي ثلاثي الأوضاع** (`app/`: شعر/شات/base) بدون أوزان أو ثنائيات أو معجم.
-- **CLI** واختبارات `pytest`.
+## Honest limits first
 
-> **الترخيص:** الكود تحت **AGPL-3.0-or-later** (انظر `LICENSE`)، والأوزان وملفات التقييم والمُرمِّز والتوثيق تحت **CC-BY-NC-SA-4.0** — التفصيل في جدول [الترخيص](#الترخيص) وملف `NOTICE`. لا تُنشر الأوزان أو البيانات الخام في حزمة الكود هذه.
->
-> **ملخص سريع:** النموذج الخام لا يلتزم بالوزن/القافية بشكل موثوق؛ البروتوكول المتشعّب (عينات + مُدقِّق مستقل + إعادة ترتيب) هو ما يرفع الالتزام العروضي. أقصى قيد حالي هو **المعنى**، ولا تُعتمد ادعاءات دينية/تراثية/تاريخية مولَّدة. راجع [القيود](#القيود) و[النتائج](#النتائج-والتحقق).
+- **Semantics is the ceiling.** Sa'luk is good at form and style — vocalized Arabic, classical verse shape, sermon/heritage register — and weak at understanding: meaning gets tangled, facts are invented, logic is thin, repetition appears. At 127M parameters trained on a very small budget, its general intelligence is very weak next to any modern model. Treat it as a small open base to build on, not a smart assistant.
+- **Raw one-shot generation is not prosodically reliable.** The branched protocol (sampling + independent verifier + reranking) is what raises meter/rhyme compliance; do not quote its results as raw accuracy.
+- **Never trust generated factual, religious, heritage or historical claims.** It can hallucinate hadith-like wording, attributions and quotations. Not a knowledge base, and not for fatwa, medical, legal or factual use. It may also reproduce memorized classical verses — check quotations before publishing.
+- **Scope:** fully vocalized classical poetry; the generation protocol covers 10 meters and 12 rawis (the verifier itself covers 16 meters). Not unvocalized prose, dialect, free verse or Nabati poetry. Context is 1,024 tokens. The chat variant can be factually wrong, repetitive or off-topic.
 
----
+## What's in this repository
 
-## أمثلة حقيقية من التطبيق المحلي
+- **Architecture** compatible with Hugging Face `transformers` (`ArabicLLMForCausalLM`), same weight keys as training, plus the **independent prosody verifier** (`src/arabic_poetry/verifier.py`, 16 meters, no heavy dependencies).
+- **Branched generation pipeline** used in the 100-request experiment, multi-bayt poem extension, raw generation, and the local app's runtime preset (`runtime_config.json`).
+- **Strict post-verifier filters by default** for iqwaa (الإقواء, unified rawi vowel/majra), itaa (الإيطاء, no repeated rhyme word) and ha-wasl (هاء الوصل) consistency, instead of reranking penalties only.
+- **No bundled lexicon:** there is no `arabic_lexicon.txt` in the package; an external lexicon can be passed explicitly via `--use-lexicon --lexicon-path ...` or `ARABIC_LEXICON_PATH`.
+- **ArudBench-OOD** (400 sealed tasks), component results, and the raw branched-search results.
+- **Training, data-prep, filtering and tokenizer scripts** (paths sanitized) and the full [training recipe](TRAINING_RECIPE.md).
+- **Local three-mode app source** (`app/`: poetry/chat/base; no weights, binaries or lexicon), **CLI** (`arabic-poetry`) and `pytest` tests.
 
-دي لقطات فعلية من تشغيل صعلوك محليًا، من غير انتقاء تجميلي:
+## Results and verification
 
-**شعر — بحر الطويل، روي الميم، 4 أبيات:**
+Verified during packaging (JSON records in [`eval/results/`](eval/results/README.md) + tests):
 
-![مثال شعر](assets/examples/poetry-tawil.png)
+| Component | Result |
+|---|---|
+| Prosody verifier (227 cases: 187 valid + 40 broken, 16 meters) | Valid recall 187/187 (100%); broken specificity 39/40 (97.5%); overall 99.56%; rawi extraction 99.47%; latency 0.2–0.279 ms/bayt; inter-verifier agreement 100% (kappa 1.0) |
+| Saved branched search (`branched_results.json`) | 200 requests (100 with lexicon + 100 without), all successful (100/100 per mode); every saved bayt re-verified with `ArudVerifier` during packaging → **200/200** matching target meter and rawi; 68 unique `(meter, rawi)` pairs per mode; mean tries 31.76 sadr / 21.27 ajuz with lexicon, 27.58 / 12.11 without |
+| ArudBench-OOD | 400 tasks (80/80/100/60/80 across five suites), 64 held-out poets, held-out rhymes ظ/ض, 7/7 SHA-256 checksums valid; recorded PASS is for **benchmark construction and leakage isolation, not a model score** |
+| Tokenizer (9 tests) | All PASS; lossless round-trip 392/392; byte fallback = 0; vocalized-poetry fertility 2.8911 tok/word vs 6.8626 for v2; 27.12 tok/bayt vs 64.37; unvocalized prose 100% identical to v2; rawi boundary 105/105 |
+| Weights / export | 127,424,256 unique parameters; no NaN/Inf; full key/shape match; `emb.weight`/`lm_head.weight` tied; recomputed `val_sft_loss` 2.4975–2.4985 vs recorded 2.4977; bf16 export top-1 agreement 100% with fp32 original on a fixed probe (mean logit difference 0.033); KV-cache matches full inference within ~2e-6 in fp32 |
 
-**شات — رد على «اهلا» بقائمة أكلات رمضانية:**
+**Read the 100/100 correctly:** it is the **protocol success rate** — finding at least one bayt that passes the verifier and filters among many candidates — **not** single-shot model accuracy. Raw per-request records (`meter`, `rawi`, `found`, `good_sadrs`, `sadr_tries`, `ajuz_tries`) are in `eval/results/branched_results.json`; `branched_results_summary.json` documents its SHA-256, statistics and the re-verification rule. Max `sadr_tries = 128` and `good_sadrs ≤ 4` match the reference protocol (4 sadr loops / 2 ajuz loops, batch 32). Results were not regenerated during packaging; only the saved texts were re-verified. Author-reported older numbers without raw records in the archive (historical context only): earlier checkpoint 75/100 and 72/100 (with/without lexicon); Best-of-N 46 → 51 of 100; v2 base `val_bpb = 0.6962`, BLiMP-50 = 86%; direct metered generation ~11%.
 
-![مثال شات](assets/examples/chat-foods.png)
+## Variants and weights
 
-**Base — إكمال على أسلوب الخطب من «اذكركم ونفسي بتقوى الله»:**
+Weights live in the separate Hugging Face package [alucardx2010/saaluk](https://huggingface.co/alucardx2010/saaluk), in self-contained `poetry/`, `base/` and `chat/` folders (each with `config.json`, architecture code, tokenizer and `generation_config.json`). No weights or raw data are in this code package.
 
-![مثال Base](assets/examples/base-sermon.png)
+| Folder | Source checkpoint | Role | Recorded step | Recorded validation loss |
+|---|---|---|---:|---|
+| `poetry/` | `v25_phase3_ep2.pt` | Vocalized classical poetry (primary variant) | 514 | `val_sft_loss=2.497725` |
+| `base/` | `v25_phase2_r2_end.pt` | Raw text continuation, before Chat SFT | 514 | `val_loss=3.653783`, `m2_val_loss=2.508793` |
+| `chat/` | `v25_chat_v2_ep3.pt` | General Arabic chat and Q&A | 1647 | `val_sft_loss=2.625385` |
 
-### بصراحة: حلو تبني فوقه، بس الـIQ بتاعه بالسالب
+```bash
+# Example: download only the poetry folder (resulting path: models/saaluk/poetry)
+hf download alucardx2010/saaluk --include "poetry/*" --local-dir models/saaluk
+```
 
-اللي صعلوك كويس فيه هو **الشكل والأسلوب**: عربي مشكول، صيغة قصيدة عمودية، نَفَس خطب وتراث، وردود شات منظمة الشكل. ده لأنه اتدرّب من الصفر على عربي وشعر وخطب، فاللغة والأسلوب هما عضلته.
+Loading, generation and KV-cache were tested on `transformers 5.27.1` + `tokenizers 0.23.3` and on `transformers 4.57.3` + `tokenizers 0.22.1` (with `torch 2.16.0+cpu`, Python 3.12, Windows). A compatibility path for `transformers` 4.44–4.55 exists in `load_model_and_tokenizer` (uses `torch_dtype` instead of `dtype`) but was not directly tested. Direct `transformers` use needs `trust_remote_code=True` and the prompt format below.
 
-اللي هو وحش فيه هو **الفهم**: المعنى بيتلخبط، والحقائق بتتألف، والمنطق ضعيف، والتكرار بيظهر. بصراحة كده، ذكاؤه العام ضعيف جدًا — الـIQ بتاعه بالسالب مقارنة بأي نموذج حديث، وما ينفعش تعتمد عليه في معلومة أو فتوى أو خبر. هو 127M معامل بس، اتعمل بميزانية صغيرة جدًا، وده سقفه الحالي.
-
-قيمته الحقيقية إنه **قاعدة صغيرة مفتوحة تقدر تبني فوقها نوعًا ما**: تكمل تدريبه على بيانات أنضف، أو تخصّصه في مجال ضيق، أو تدرس إزاي نموذج عربي بيتبني من الصفر — التوكنايزر والمدقق العروضي وبروتوكول التوليد المتشعّب ووصفة التدريب كلها هنا ومفتوحة. اعتبره حجر أساس صغير، مش مساعد ذكي.
-
----
-
-## التركيب
+## Install
 
 ```bash
 git clone https://github.com/Abdulrahman-khyry/saaluk.git
 cd saaluk
-pip install -e .            # أو: pip install -r requirements.txt ثم استخدم PYTHONPATH=src
+pip install -e .            # or: pip install -r requirements.txt, then use PYTHONPATH=src
 ```
 
-المتطلبات: Python ≥ 3.10، `torch>=2.1`، `transformers>=4.44`، `tokenizers>=0.19`، `safetensors>=0.4`.
+Requirements: Python ≥ 3.10, `torch>=2.1`, `transformers>=4.44`, `tokenizers>=0.19`, `safetensors>=0.4`.
 
-### أوزان النموذج (غير مضمّنة في الحزمتين)
+## Quickstart (CLI)
 
-حزمة Hugging Face **بدون أوزان** وتحتوي مسبقًا على المجلدات المستقلة `poetry/` و`base/`
-و`chat/` مع `config.json` وكود المعمارية والمُرمِّز و`generation_config.json`. بعد تحويل نقطة
-التفتيش المقابلة إلى `model.safetensors` ورفعها إلى `alucardx2010/saaluk`:
-
-| المجلد | نقطة التفتيش الأصلية | الاستخدام |
-|---|---|---|
-| `poetry/` | `v25_phase3_ep2.pt` | الشعر (المستوى الرئيسي) |
-| `base/` | `v25_phase2_r2_end.pt` | إكمال نصي خام قبل Chat SFT |
-| `chat/` | `v25_chat_v2_ep3.pt` | محادثة عربية عامة وأسئلة وأجوبة |
-
-```bash
-# مثال بعد رفع الأوزان: تنزيل مجلد الشعر فقط
-hf download alucardx2010/saaluk --include "poetry/*" --local-dir models/saaluk
-# سيصبح المسار: models/saaluk/poetry
-```
-
-> تم اختبار التحميل والتوليد وKV-cache على `transformers 5.27.1` + `tokenizers 0.23.3` وعلى `transformers 4.57.3` + `tokenizers 0.22.1` (مع `torch 2.16.0+cpu`، Python 3.12، Windows). مسار توافق مع `transformers` 4.44–4.55 موجود في `load_model_and_tokenizer` (يستخدم `torch_dtype` بدل `dtype`)، لكنه غير مُختبَر مباشرة.
-
----
-
-## البدء السريع (CLI)
-
-### 1) التحقق العروضي (بدون نموذج أو GPU)
+### 1) Prosody verification (no model, no GPU)
 
 ```bash
 arabic-poetry verify \
@@ -97,97 +81,35 @@ arabic-poetry verify \
   --meter tawil --rawi ل
 ```
 
-ناتج مختصر:
+This prints the detected meter (tawil, الطويل), whether it matches the target, the tafail (التفعيلات) of each hemistich, and the verdict. Add `--json` for the full output (syllabic weights, tafail, ridf, edit/break distance, and more).
 
-```
-البحر المكتشف: الطويل (tawil)
-البحر المطلوب: tawil → مطابق ✓
-التفعيلات (الصدر): فَعُولُنْ | مَفَاعِيلُنْ | فَعُولُنْ | مَفَاعِلُ
-...
-النتيجة: مقبول ✓
-```
-
-أضف `--json` للحصول على المخرجات كاملة (الأوزان المقطعية، التفعيلات، الردف، مسافة التعديل...).
-
-### 2) التوليد
+### 2) Generation
 
 ```bash
-# أ) توليد خام (عيّنة واحدة مباشرة من نموذج الشعر — الوزن غير مضمون)
+# a) Raw generation (single samples from the poetry model — meter not guaranteed)
 arabic-poetry generate --model models/saaluk/poetry \
   --meter tawil --rawi م --mode raw --num-samples 2 --max-new-tokens 48 --seed 1
-
-# ب) بيت واحد بالبروتوكول المرجعي (BranchedConfig الافتراضي: batch 32، 4 دفعات صدور، دفعتين عجز)
+# b) One bayt, reference protocol (BranchedConfig defaults: batch 32, 4 sadr loops, 2 ajuz loops)
 arabic-poetry generate --model models/saaluk/poetry \
   --meter kamil --rawi م --mode branched --seed 23
-
-# ب-2) بإعدادات التطبيق المحلي الفعلية (6 دفعات صدور، 3 أعجاز لكل صدر؛ batch 32 على CUDA / 16 على CPU)
-arabic-poetry generate --model models/saaluk/poetry \
-  --meter kamil --rawi م --mode branched --seed 23 \
-  --batch-size 32 --max-sadr-loops 6 --max-ajuz-loops 3
-
-# ج) قصيدة متعددة الأبيات (افتراضيًا حتى 4 أبيات؛ قافية موحدة، بلا إقواء/إيطاء، مع ثبات هاء الوصل)
+# c) Multi-bayt poem (default up to 4 bayts; unified rhyme, no iqwaa/itaa, ha-wasl consistent)
 arabic-poetry generate --model models/saaluk/poetry \
   --meter basit --rawi ب --mode poem --num-bayts 4 --seed 7
-
-# د) اختياريًا فقط: تفعيل معجم خارجي صريح (لا يوجد معجم مرفق)
-ARABIC_LEXICON_PATH=/path/to/wordlist.txt arabic-poetry generate \
-  --model models/saaluk/poetry --meter kamil --rawi م --mode branched \
-  --use-lexicon --lexicon-path /path/to/wordlist.txt --seed 23
 ```
 
-خيارات البروتوكول الافتراضية: `--batch-size 32 --max-sadr-loops 4 --max-good-sadrs 4 --max-ajuz-loops 2 --max-candidates 6 --max-new-tokens 24 --temperature 0.85 --top-p 0.95 --device auto --dtype auto --json`. الفلاتر الصارمة **مفعّلة افتراضيًا** (`--strict-rhyme`)؛ الخيار `--no-strict-rhyme` هو وضع توافق قديم يحوّل الإقواء إلى عقوبة ترتيب فقط ولا يُنصح به.
+Local-app settings instead of (b): add `--batch-size 32 --max-sadr-loops 6 --max-ajuz-loops 3` (batch 16 on CPU). Optional external lexicon (none bundled): add `--use-lexicon --lexicon-path /path/to/wordlist.txt`, or set `ARABIC_LEXICON_PATH`. Protocol defaults: `--batch-size 32 --max-sadr-loops 4 --max-good-sadrs 4 --max-ajuz-loops 2 --max-candidates 6 --max-new-tokens 24 --temperature 0.85 --top-p 0.95 --device auto --dtype auto --json`. Strict filters are **on by default** (`--strict-rhyme`); `--no-strict-rhyme` is a legacy mode that demotes iqwaa to a reranking penalty only and is not recommended. On CPU `--dtype auto` loads fp32 (faster than bf16 there); on GPU use bf16 + batch 32, with 6/3 loops for app settings or 4/2 for the reference protocol. Note `generate_raw` is raw generation from the poetry variant itself, not the app's `base` mode.
 
-> على CPU: `--dtype auto` يحمّل النموذج fp32 تلقائيًا (أسرع من bf16 على المعالج)، ولمحاكاة إعدادات التطبيق على CPU استخدم `--batch-size 16 --max-sadr-loops 6 --max-ajuz-loops 3`. على GPU: bf16 + `--batch-size 32` (الافتراضي) مع 6/3 لإعدادات التطبيق أو 4/2 للبروتوكول المرجعي. `generate_raw` افتراضيه 0.85/0.95، وهو توليد خام مباشر من نسخة الشعر نفسها وليس وضع `base` في التطبيق.
-
-### 3) إعادة تشغيل تجربة الـ100 طلب
+### 3) Re-run the 100-request experiment
 
 ```bash
-# الافتراضي في هذا الإصدار: بدون معجم
+# Default in this release: no lexicon (optional: --use-lexicon --lexicon-path /path/to/wordlist.txt)
 arabic-poetry benchmark --model models/saaluk/poetry \
   --n-prompts 100 --seed 23 --batch-size 32 --out benchmark_no_lexicon.json
-
-# معجم خارجي اختياري فقط
-arabic-poetry benchmark --model models/saaluk/poetry \
-  --n-prompts 100 --seed 23 --batch-size 32 --use-lexicon \
-  --lexicon-path /path/to/wordlist.txt --out benchmark_external_lexicon.json
 ```
 
-`benchmark` يسحب 100 توليفة `(بحر، روي)` عشوائية بنفس بذرة الأصل (23) ويعيد لكل طلب: البيت المختار، عدد الصدور الصالحة، عدد المحاولات، إلخ. **لم نُعِد تشغيل تجربة الـ100 طلب الكاملة أثناء التجهيز على CPU**؛ النتائج المحفوظة من المؤلف موجودة خامًا في `eval/results/branched_results.json` وأُعيد التحقق منها آليًا (200/200).
+`benchmark` draws 100 random `(meter, rawi)` combinations with the original seed (23) and reports per request the chosen bayt, valid sadr count, try counts, etc. **The full 100-request run was not re-executed on CPU during packaging**; the author's saved results are raw in `eval/results/branched_results.json` and were machine re-verified (200/200). Re-run on GPU to reproduce.
 
----
-
-## الاستخدام من Python
-
-```python
-from arabic_poetry.generation import (
-    load_model_and_tokenizer, generate_branched_bayt, generate_poem,
-    BranchedConfig, app_runtime_branched_config,
-)
-
-model, tokenizer = load_model_and_tokenizer(
-    "models/saaluk/poetry", device="auto", dtype="auto"
-)
-
-# البروتوكول المرجعي: BranchedConfig() = 4 صدور/2 عجز/batch 32، بدون معجم افتراضيًا
-res = generate_branched_bayt(model, tokenizer, meter="kamil", rawi="م", seed=23)
-print(res.found)          # "صدر  عجز" أو None
-print(res.candidates)     # كل المرشحات التي اجتازت الفلترة
-print(res.scores)         # logprob - rep_penalty لكل مرشح
-
-# قصيدة متعددة الأبيات: strict_rhyme=True افتراضيًا => رفض صارم للإقواء والإيطاء وهاء الوصل
-poem = generate_poem(model, tokenizer, meter="basit", rawi="ب", num_bayts=4, seed=7)
-for bayt in poem["bayts"]:
-    print(bayt)
-
-# إعدادات التطبيق المحلي (6 دفعات صدور، 3 أعجاز، batch 32 على CUDA / 16 على CPU):
-app_cfg = app_runtime_branched_config("cuda")
-poem_app = generate_poem(model, tokenizer, meter="basit", rawi="ب", num_bayts=4,
-                         config=app_cfg, seed=7, strict_rhyme=True)
-```
-
-> `BranchedConfig.use_lexicon` افتراضيه `False`. إذا أردت فلترة معجمية اختيارية مرّر `Lexicon(path)` مع `use_lexicon=True` أو استخدم `ARABIC_LEXICON_PATH` مع CLI؛ لا يوجد معجم داخل الحزمة.
-
-### التحقق العروضي مباشرة
+### Python: verifier and generation
 
 ```python
 from arabic_poetry.verifier import ArudVerifier
@@ -196,196 +118,133 @@ v = ArudVerifier()
 r = v.evaluate_bayt(
     "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ",
     "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي",
-    target_meter="kamil",
+    target_meter="kamil",   # kamil = الكامل
 )
 print(r.valid, r.detected_meter, r.detected_meter_ar, r.rawi, r.sadr_tafail, r.ajuz_tafail)
 ```
 
-### استخدام النموذج عبر `transformers` مباشرة
-
 ```python
-from transformers import AutoModelForCausalLM, AutoTokenizer
-
-tok = AutoTokenizer.from_pretrained("models/saaluk/poetry", trust_remote_code=True)
-model = AutoModelForCausalLM.from_pretrained(
-    "models/saaluk/poetry", trust_remote_code=True, dtype="auto"
+from arabic_poetry.generation import (
+    load_model_and_tokenizer, generate_branched_bayt, generate_poem,
+    BranchedConfig, app_runtime_branched_config,
 )
-ids = tok("<|bahr:tawil|> <|rawi:م|>\n", return_tensors="pt", add_special_tokens=False).input_ids
-out = model.generate(ids, max_new_tokens=24, do_sample=True, temperature=0.85, top_p=0.95)
-print(tok.decode(out[0], skip_special_tokens=True))
+
+model, tokenizer = load_model_and_tokenizer("models/saaluk/poetry", device="auto", dtype="auto")
+
+# Reference protocol: BranchedConfig() = 4 sadr loops / 2 ajuz loops / batch 32, no lexicon by default
+res = generate_branched_bayt(model, tokenizer, meter="kamil", rawi="م", seed=23)
+print(res.found)        # "sadr  ajuz" or None
+print(res.candidates)   # every candidate that passed filtering
+print(res.scores)       # logprob - rep_penalty per candidate
+
+# Multi-bayt poem: strict_rhyme=True by default => hard rejection of iqwaa/itaa/ha-wasl violations
+poem = generate_poem(model, tokenizer, meter="basit", rawi="ب", num_bayts=4, seed=7)
+for bayt in poem["bayts"]:
+    print(bayt)
+
+# Local app settings (6 sadr loops, 3 ajuz loops, batch 32 on CUDA / 16 on CPU):
+app_cfg = app_runtime_branched_config("cuda")
+poem_app = generate_poem(model, tokenizer, meter="basit", rawi="ب", num_bayts=4,
+                         config=app_cfg, seed=7, strict_rhyme=True)
 ```
 
----
+`BranchedConfig.use_lexicon` defaults to `False`; for optional lexicon filtering pass `Lexicon(path)` with `use_lexicon=True`, or use `ARABIC_LEXICON_PATH` with the CLI. No lexicon ships in the package.
 
-## صيغة التدريب والتوليد
+## Prompt format, meters and tokenizer
 
 ```
 <|bahr:{meter}|> <|rawi:{rawi}|>\n{sadr}  {ajuz}\n{sadr}  {ajuz}\n...
 ```
 
-- بين الصدر والعجز **مسافتان** (`"  "`)، وبين الأبيات `\n`.
-- البحور المدعومة في البروتوكول (10): `tawil, kamil, basit, wafir, mutaqarib, madid, hazaj, ramal, khafif, rajaz`.
-- حروف الروي (12): `م ب ر ل ن د ق ع س ت ح ف`.
-- `<|bahr:tawil|>` توكن خاص واحد، أما `<|rawi:م|>` فهو **نص عربي عادي** وليس توكنًا خاصًا — كما في التدريب. لا تفكّ الترميز بـ `skip_special_tokens=True` إذا أردت إبقاء وسم البحر.
-- المفردات 36,864: 32,768 أساسية + 4,096 جديدة (96 توكن خاص + 652 حرف-ذري + 3,348 مقطعًا عروضيًا).
-- روادم صيغة القصيدة متعددة الأبيات: نفس الترويسة ثم أبيات مفصولة بـ`\n` حتى 1,024 توكن سياق.
+- Sadr and ajuz are separated by **two spaces** (`"  "`); bayts by `\n`. Multi-bayt poems repeat the same header, then newline-separated bayts, up to the 1,024-token context.
+- Protocol meters (10): `tawil` (الطويل), `kamil` (الكامل), `basit` (البسيط), `wafir` (الوافر), `mutaqarib` (المتقارب), `madid` (المديد), `hazaj` (الهزج), `ramal` (الرمل), `khafif` (الخفيف), `rajaz` (الرجز). The verifier itself covers 16 meters.
+- Rawis (12): `م ب ر ل ن د ق ع س ت ح ف`.
+- `<|bahr:tawil|>` is a single special token; `<|rawi:م|>` is **plain Arabic text**, not a special token — as in training. Do not decode with `skip_special_tokens=True` if you want to keep the meter tag.
+- Vocabulary 36,864 = 32,768 base + 4,096 new (96 special + 652 grapheme-atomic + 3,348 prosodic-syllable tokens).
 
----
+## Branched generation protocol
 
-## البروتوكول المتشعّب (Branched)
+`BranchedConfig` defaults are the **reference protocol** (4 sadr batches, 2 ajuz batches, batch 32); the local app searches wider (6 sadr batches, 3 ajuz batches per sadr) with strict post-verifier filters. For each `(meter, rawi)` request:
 
-> إعدادات `BranchedConfig` الافتراضية هي **البروتوكول المرجعي** (`branched_poetry_v3.py`: 4 دفعات صدور، دفعتين عجز، batch 32). التطبيق المحلي يستخدم بحثًا أوسع (6 دفعات صدور، 3 دفعات عجز لكل صدر) مع فلاتر صارمة بعد التحقق.
+1. **Generate sadrs:** batches (batch 32, up to 4 batches, max 24 new tokens, stop at `"  "` or `\n`, temperature 0.85, top-p 0.95).
+2. **Filter sadrs:** ≥ 2 words, no `<|`, optional external lexicon, then `closest_meter_distance == 0` via the independent verifier. Collect up to 4 distinct sadrs.
+3. **Branch ajuzs:** for each sadr, up to 2 batches × 32 ajuzs after `context + sadr + "  "`, requiring ≥ 2 words, no `<|`, not equal to the sadr, lexicon pass if enabled, `split_ok` (no word/tool cut at the boundary), then `evaluate_bayt(sadr, ajuz, target_meter=meter)` returning `valid and detected_meter == meter and rawi == rawi`. Collect up to 6 candidates.
+4. **Rerank:** `mean token logprob(prompt + bayt) − rep_penalty`; highest wins. Poem mode adds penalties for repeated words across bayts and repeated earlier rhyme.
+5. **Strict post-verifier filters (default in poem mode):** iqwaa — the rawi vowel/majra (`rawi_haraka`) must match the first accepted bayt, violators are rejected not reranked; itaa — the normalized rhyme word (`norm_word`) must not repeat inside the poem; ha-wasl — the pronoun-ha pattern in the rhyme stays consistent across bayts.
 
-لكل طلب `(بحر، روي)`:
+`strict_rhyme=False` (or `--no-strict-rhyme`) is a legacy compatibility option that turns iqwaa into a reranking penalty (weight 1.5) instead of rejection; not used by default.
 
-1. **توليد الصدور**: دفعات (batch 32، حتى 4 دفعات، 24 توكنًا جديدًا كحد أقصى، إيقاف عند `"  "` أو `\n`، حرارة 0.85، top-p 0.95).
-2. **فلترة الصدور**: ≥ كلمتين، خالٍ من `<|`، (اختياريًا) معجم خارجي، ثم `closest_meter_distance == 0` عبر المُدقِّق المستقل. يُجمع حتى 4 صدور مختلفة.
-3. **تشعيب الأعجاز**: لكل صدر، حتى دفعتين × 32 عجزًا بعد `context + sadr + "  "`، مع اشتراط: ≥ كلمتين، خالٍ من `<|`، ليس مساويًا للصدر، اجتياز المعجم إن كان مفعّلًا، `split_ok` (عدم قطع كلمة/أداة عند الحد)، ثم `evaluate_bayt(sadr, ajuz, target_meter=meter)` يعيد `valid and detected_meter == meter and rawi == rawi`. يُجمع حتى 6 مرشحين.
-4. **إعادة الترتيب**: `mean token logprob(prompt + bayt) − rep_penalty`؛ الاختيار للأعلى. في وضع القصيدة تُضاف عقوبات لتكرار الكلمات بين الأبيات وتكرار قافية سابقة.
-5. **فلاتر ما بعد التحقق (صارمة افتراضيًا في وضع القصيدة):**
-   - **الإقواء:** حركة الروي/المجرى (`rawi_haraka`) يجب أن تطابق حركة أول بيت مقبول؛ يُرفض المرشح المخالف بدل ترتيبه.
-   - **الإيطاء:** كلمة القافية المطبَّعة (`norm_word`) لا تتكرر داخل القصيدة.
-   - **هاء الوصل:** ثبات نمط هاء الضمير في القافية عبر الأبيات.
+## Runtime settings (local three-mode app)
 
-`strict_rhyme=False` (أو `--no-strict-rhyme`) هو خيار توافق قديم يحوّل الإقواء إلى عقوبة ترتيب (وزن 1.5) بدل الرفض؛ لا يُستخدم افتراضيًا.
+Machine-readable version: [`runtime_config.json`](runtime_config.json).
 
----
+| Mode | Checkpoint | Settings |
+|---|---|---|
+| **poetry** | `v25_phase3_ep2.pt` | Branched search: 6 sadr batches, 3 ajuz batches per sadr, batch 32 on CUDA / 16 on CPU, 24 tokens per hemistich, temp 0.85, top-p 0.95, no lexicon, verifier + strict iqwaa/itaa/ha-wasl filters + logprob − repetition-penalty reranking |
+| **chat** (optional) | `v25_chat_v2_ep3.pt` | Single reply, no multi-turn context; prompt `[36780] + encode("\n" + text + "\n") + [36782] + encode("\n")`; temp 0.5, top-p 0.85, top-k 40, repetition_penalty 1.12 over the last 128 tokens, 4-gram no-repeat inside the reply only; default 256 tokens (16–512) |
+| **base** (optional) | `v25_phase2_r2_end.pt` | Raw continuation of the prompt as-is, no header; temp 0.85, top-p 0.95, default 180 tokens (16–512), no lexicon/verifier/filters/repetition penalty, stop at EOS or the cap |
 
-## إعدادات التشغيل الفعلية (التطبيق المحلي ثلاثي الأوضاع)
+Device/dtype: `auto` → CUDA if present, else CPU; bf16 on CUDA when supported, else fp16; fp32 on CPU. Optional chat/base checkpoints lazy-load on first use on the same device/dtype; all three use KV-cache. Hugging Face `generation_config.json` defaults are for direct `generate()` calls and differ from the app: `poetry/` temp 0.85 / top-p 0.95; `chat/` temp 0.5, top-p 0.85, top-k 40, repetition_penalty 1.12, `no_repeat_ngram_size` 4, `max_new_tokens` 200; `base/` `do_sample=true`, temp 0.8, top-p 0.9, repetition_penalty 1.08. The headline poetry protocol needs the branched loop in this package, not one `generate()` call.
 
-مطابقة للنسخة الآلية في `runtime_config.json`:
+## Training and data summary
 
-| الوضع | نقطة التفتيش | الوظيفة | القالب/البرومبت | أبرز الإعدادات |
-|---|---|---|---|---|
-| **شعر** | `v25_phase3_ep2.pt` | قصيدة موزونة مقفاة مشكّلة | `<|bahr:{meter}|> <|rawi:{rawi}|>\n` ثم `صدر  عجز` بأبيات مفصولة بـ`\n` | بحث متفرع: **6 دفعات صدور، 3 دفعات عجز لكل صدر**، batch **32 على CUDA / 16 على CPU**، 24 توكنًا لكل شطر، temp 0.85، top-p 0.95، **بدون معجم**، تحقق عروضي + فلاتر صارمة إقواء/إيطاء/هاء وصل + إعادة ترتيب logprob − عقوبة تكرار |
-| **شات** | `v25_chat_v2_ep3.pt` (اختياري) | محادثة عربية عامة وأسئلة وأجوبة | `[36780] + encode("\n" + النص + "\n") + [36782] + encode("\n")` | توليد ثابت: temp 0.5، top-p 0.85، top-k 40، repetition_penalty 1.12 على آخر 128 توكن، منع تكرار 4-gram داخل الرد فقط؛ افتراضي 256 توكن للمحرك (16–512)، رد واحد بلا سياق متعدد الأدوار |
-| **base** | `v25_phase2_r2_end.pt` (اختياري) | إكمال نصي خام للبرومبت كما هو | النص نفسه بلا ترويسة | temp 0.85، top-p 0.95، افتراضي 180 توكن للمحرك (16–512)، بلا معجم/تحقق/فلاتر/عقوبة تكرار، توقف عند EOS أو الحد الأقصى |
+Full tables, losses, hardware, lessons and documented gaps: [`TRAINING_RECIPE.md`](TRAINING_RECIPE.md). Values absent from the archive are marked "not recorded" there rather than guessed.
 
-- **الجهاز والدقة:** `auto` → CUDA إن وُجدت وإلا CPU. على CUDA: bf16 إن دعمها الكارت وإلا fp16؛ على CPU: fp32. النسختان الاختياريتان (شات/base) تُحمّلان كسولًا عند أول استخدام على نفس الجهاز والدقة، والثلاثة يستخدمون KV-cache.
-- **قيم إعدادات التوليد في مجلدات Hugging Face:** `poetry/generation_config.json` (0.85/0.95)، `chat/generation_config.json` (temp 0.5، top-p 0.85، top-k 40، repetition_penalty 1.12، no_repeat_ngram_size 4، max_new_tokens 200)، `base/generation_config.json` (`do_sample=true`، temp 0.8، top-p 0.9، repetition_penalty 1.08). هذه قيم نداء `generate()` المباشر في HF وتختلف عن افتراضات التطبيق في الشات/base كما هو موضح في `runtime_config.json` و`TRAINING_RECIPE.md`.
-- **قيم مسجّلة داخل نقاط التفتيش:** شعر: step 514، `val_sft_loss=2.497725`؛ شات v2: step 1647، `val_sft_loss=2.625385`؛ base: step 514، `val_loss=3.653783` و`m2_val_loss=2.508793`.
-- **تنبيه تسمية:** `generate_raw` في الحزمة هو **توليد خام مباشر من نسخة الشعر**، وليس وضع **base** في التطبيق.
-
----
-
-## النتائج والتحقق
-
-### مُتحقَّق منه في التغليف (ملفات JSON في `eval/results/` + اختبارات)
-
-| المكوّن | النتيجة |
-|---|---|
-| اختبارات المُرمِّز (9) | كلها PASS؛ استرجاع 392/392؛ Byte-Fallback = 0؛ خصوبة الشعر المشكول 2.8911 توكن/كلمة مقابل 6.8626 لـ v2؛ 27.12 توكن/بيت مقابل 64.37؛ النثر غير المشكول مطابق 100% لـ v2؛ الروي 105/105 |
-| المُدقِّق العروضي المستقل (227 حالة: 187 صحيح + 40 مكسور، 16 بحرًا) | استدعاء الصحيح 187/187 (100%)؛ خصوصية المكسور 39/40 (97.5%)؛ الدقة الكلية 99.56%؛ استخراج الروي 99.47%؛ زمن 0.2–0.279 مللي ثانية/بيت؛ اتفاق المُدقِّقين 100% (kappa 1.0) |
-| ArudBench-OOD | 400 مهمة (80/80/100/60/80)، 64 شاعرًا محجوبًا، قافيتا ظ/ض محجوبتان، 7/7 بصمات SHA-256 صحيحة، PASS لبناء المجموعة وLeakageGuard |
-| أوزان v2.5 | 127,424,256 معامل فريد؛ لا NaN/Inf؛ تطابق كامل للمفاتيح والأشكال؛ `emb.weight`/`lm_head.weight` مرتبطان؛ إعادة حساب `val_sft_loss` = 2.4975–2.4985 مقابل 2.4977 المسجّلة |
-| تصدير bf16 + KV-cache | تطابق top-1 = 100% مع الأصل fp32 على مِسبار ثابت (متوسط فرق اللوغاريتمات 0.033)؛ KV-cache يطابق الاستدلال الكامل بفارق ~2e-6 في fp32 |
-| نتائج البحث المتفرع المحفوظة (`branched_results.json`) | 200 طلب (100 مع المعجم + 100 بدونه)؛ كل الطلبات ناجحة (100/100 لكل وضع)؛ أُعيد التحقق من كل نص بـ`ArudVerifier` أثناء التغليف → **200/200** مطابق للبحر والروي؛ 68 زوج `(بحر، روي)` في كل وضع؛ متوسط المحاولات 31.76 صدر / 21.27 عجز مع المعجم و27.58 / 12.11 بدونه |
-
-### النتائج الخام للبحث المتفرع (author-reported, raw saved results)
-
-- **v2.5 البروتوكول المتشعّب v3 مع المعجم: 100/100** (محفوظ خامًا في `eval/results/branched_results.json` قسم `lex`).
-- **v2.5 البروتوكول المتشعّب v3 بدون المعجم: 100/100** (القسم `none`).
-- 100/100 تعني: **نجاح البروتوكول في إيجاد بيت واحد على الأقل يجتاز المُدقِّق والفلترة** من بين عدة محاولات، وليس أن النموذج يولّد بيتًا صحيحًا من المحاولة الأولى.
-- `branched_results.json` هو السجل الخام لكل طلب (الحقول: `meter`, `rawi`, `found`, `good_sadrs`, `sadr_tries`, `ajuz_tries`)، و`branched_results_summary.json` يوثّق SHA-256 والإحصاءات وقاعدة إعادة التحقق. أقصى `sadr_tries = 128` و`good_sadrs ≤ 4` يوافقان إعدادات البروتوكول المرجعي (4/2، batch 32).
-- النتائج لم تُعَد توليدها أثناء التغليف؛ أُعيد التحقق من النصوص المحفوظة فقط. استخدم `arabic-poetry benchmark` على GPU لإعادة التشغيل.
-
-### أرقام أخرى مبلَّغة من المؤلف (بدون سجلات خام في الأرشيف)
-
-| التجربة | النتيجة |
-|---|---|
-| نقطة تفتيش أقدم — المتشعّب مع/بدون معجم | 75/100 و72/100 |
-| Best-of-N (قبل/بعد تحسينات) | 46 → 51 من 100 |
-| النموذج الأساس v2 (قبل v2.5) | `val_bpb = 0.6962`، BLiMP-50 = 86% |
-| التوليد المباشر بالوزن (CPT قديم) | ~11% |
-
----
-
-## البيانات والتدريب (شفافية المصادر)
-
-الوصفة التفصيلية الكاملة — الجداول، الخسائر، بيئة التشغيل، الدروس المستفادة، والفجوات الموثقة — في [`TRAINING_RECIPE.md`](TRAINING_RECIPE.md). ملخص:
-
-- **v2 (الأساس):** ~2.017 مليار توكن، مُرمِّز 32k. تضمّن التيار الأساسي (1.818 مليار توكن) 26,787,550 توكن (1.47%) من `sboughorbel/tinystories_dataset_arabic` — قصص TinyStories الإنجليزية المولّدة بـGPT-3.5/GPT-4 والمترجمة آليًا إلى العربية — بينما كان نصيبها صفرًا في الـcooldown ومراحل v2.5 اللاحقة.
-- **v2.5 المرحلة 1 (Continued Pretraining):** 500,000,000 توكن من خليط 「one-billion-mix」 (FineWeb2 140M، Abu El-Khair 60M، ويكيبيديا 50M، تراث 100M، نثر أدبي مشكول 75M، شروح/معاجم/نحو 40M، شعر متحقق 35M) بعد توسيع المفردات 32,768 → 36,864؛ 1,907 خطوة، A100، ذروة LR 1.5e-4 → 20% cosine. الخسائر المسجلة: STEP0 4.7301، 100m 3.6999، 250m 3.6340، و500m النهائية عند الخطوة 1907 هي 3.6051 (`3.605135597288609`). مدة التدريب 6,021 ثانية على A100-SXM4-40GB.
-- **v2.5 المرحلة 2 (Mid-training):** 67,812,714 توكن (شعر 35.4M 52.3%، نثر 19.8M 29.1%، حديث 7.2M 10.6%، أدب/شروح 5.5M 8.0%)، دورتان بخلط عشوائي (بذور 42 و1337)، LR 5e-5 → 5e-6. على A100 في 514 خطوة / 1,640 ثانية. بوابات التحقق (عام/m2): STEP0 ‏3.6051/2.6898، r1_end ‏3.6464/2.5396، r2_half ‏3.6525/2.5181، r2_end ‏3.6538/2.5088 (المسجلة في `v25_phase2_r2_end.pt`: `val_loss=3.653783`، `m2_val_loss=2.508793`)؛ بوابة r1_half غير مسجلة. ملحوظة: حساب السكربت يعطي 512 خطوة لدورتين بينما نقطة التفتيش مسجلة عند 514 — الفرق موثق كما هو دون سبب مؤكد.
-- **v2.5 المرحلة 3 (Poetry SFT):** 16,449 مثال تدريب / 2,034,512 توكن و332 تحقق / 41,352 توكن (مقاطع شعر نخبة مشكول فقط؛ أُزيلت أزواج «المعنى» النهائية وصُعّد شعر الجاهلية 2× في التدريب فقط)، سياق 512، micro 16 × accum 4، دورتان = 514 خطوة، dynamic padding، LR 1.2e-5 → 1.5e-6. خسائر التحقق: ep1 ‏2.5196، ep2_half ‏2.5053، والنهائية في `v25_phase3_ep2.pt` عند step 514 هي `val_sft_loss=2.497725`؛ STEP0 وep1_half غير مسجلتين، ونوع الهاردوير غير مسجل.
-- **Chat SFT v1/v2:** سكربت v1 مستعاد (إعدادات مشابهة للمرحلة 3)؛ v2 رفع معدل التعلم ونظّف بيانات المحادثة. فقط بيانات `v25_chat_v2_ep3.pt` محفوظة (step 1647، `val_sft_loss=2.625385`)؛ سكربت v2 وتفاصيل LR/التنظيف غير مسجلة في الأرشيف.
-- **الدروس:** رفع LR + تنظيف البيانات في Chat v2 مقابل v1؛ تكرار/ركود بيانات المرحلة 1 أدى إلى بطء تقدم التحقق؛ الشعر الخام أحادي المحاولة أضعف بكثير من البحث المتفرع + المُدقِّق + إعادة الترتيب؛ حدود المعنى في نموذج 127M؛ ولا تُعتمد الادعاءات الدينية/التراثية المولَّدة.
-
-### المصادر والتراخيص (لا تُنشر البيانات الخام)
-
-| المصدر | الاستخدام | حالة الترخيص المعلنة | مضمّن هنا؟ |
+| Phase | Data / steps | Key settings | Recorded validation |
 |---|---|---|---|
-| `HuggingFaceFW/fineweb-2` (`arb_Arab`) | نثر عربي حديث، 140M في المرحلة 1 | ODC-BY | لا |
-| `wikimedia/wikipedia` (`20231101.ar`) | موسوعة، 50M | CC-BY-SA-3.0 + GFDL | لا |
-| `MoMonir/shamela_books_text_full` | تراث وكتب ضمن 100M | وسم تصريحي متساهل على البطاقة، لكن حقوق النصوص الأصلية تختلف/غير واضحة | لا |
-| `Abdou/arabic-tashkeel-dataset` | نص مشكول ضمن المرحلة 1 | MIT على البطاقة (وتوجد أصول مختلطة في الشرائح المشتقة) | لا |
-| `arbml/Ashaar` | الشعر والتحقق | **غير معلن** على البطاقة | لا |
-| `MohamedRashad/arabic-billion-words` (Abu El-Khair) | أخبار، 60M | **غير معلن** على البطاقة | لا |
-| `Bayanat-Labs/open-arabic-books` (Hindawi) | نثر أدبي مشكّل آليًا (اختياري) | شروط كتب هنداوي؛ حقوق إعادة التوزيع غير واضحة | لا |
-| `ahmadsy/tashkeel-nano-1p1m` | نموذج تشكيل مستخدم في `diacritize_hindawi.py` | راجع بطاقة المصدر | لا |
-| `sboughorbel/tinystories_dataset_arabic` | قصص TinyStories مترجمة آليًا إلى العربية؛ **دخلت في التدريب الأساسي v2 فقط**: 26,787,550 توكن (1.47% من التيار الأساسي؛ 0 في الـcooldown ومراحل v2.5) | غير معلن | لا |
-| `arabic_lexicon.txt` (777,848 كلمة) | فلترة معجمية قديمة اختيارية | المصدر/الترخيص غير موثقين | **لا — أُزيل نهائيًا؛ معجم خارجي اختياري فقط** |
+| v2 base | ~2.017B tokens, 32k tokenizer; main stream 1,817,684,746 tokens including 26,787,550 (1.47%) machine-translated Arabic TinyStories, 0 in the 199,824,359-token cooldown and 0 in all v2.5 phases | Predecessor of v2.5 | — |
+| v2.5 Phase 1 — continued pretraining | 500,000,000 tokens; 1,907 steps; mix quotas: FineWeb-2 Arabic 140M, Abu El-Khair news 60M, Arabic Wikipedia 50M, heritage 100M, vocalized literary prose 75M, commentary/lexicon/grammar 40M, prosody-verified poetry 35M | Vocab expanded 32,768 → 36,864; seq 1024 × micro 16 × accum 16; AdamW LR 1.5e-4 → 20% cosine floor; A100-SXM4-40GB, 6,021 s | STEP0 4.7301; 100M 3.6999; 250M 3.6340; final 500M **3.6051** |
+| v2.5 Phase 2 — domain mid-training | 67,812,714 tokens: poetry 35,436,235 (52.3%), prose 19,763,410 (29.1%), modern replay 7,160,068 (10.6%), literary/commentary 5,453,001 (8.0%); 2 shuffled rounds (seeds 42, 1337) | LR 5e-5 → 5e-6; 262,144 tokens/step; A100, 514 recorded steps, 1,640 s | General/m2 gates: STEP0 3.6051/2.6898; `r1_end` 3.6464/2.5396; `r2_half` 3.6525/2.5181; `r2_end` 3.6538/2.5088 (`r1_half` not recorded) |
+| v2.5 Phase 3 — poetry SFT | 16,449 train examples / 2,034,512 tokens; val 332 / 41,352; elite vocalized segments only, meaning pairs removed, Jahili poets upsampled 2× in train only | Seq 512 × micro 16 × accum 4; 2 epochs = 514 steps; dynamic padding; LR 1.2e-5 → 1.5e-6 | ep1 2.5196; ep2_half 2.5053; final `val_sft_loss=2.497725` (STEP0, ep1_half and exact hardware not recorded) |
+| Chat SFT v1/v2 | v1 script recovered (settings similar to Phase 3); v2 raised the LR and cleaned the chat data | Only `v25_chat_v2_ep3.pt` metadata survives: step 1647, `val_sft_loss=2.625385`; v2 script, exact LR and cleaning details not recorded | v2 final 2.625385 |
 
-جميع النصوص الخام وملفات `.bin` وملفات SFT ومجموعات التحقق والمعاجم **غير مرفقة**. السكربتات تذكر المصادر فقط؛ احصل عليها من مزوّديها الأصليين والتزم بشروطهم.
+Documented discrepancy, kept as-is: Phase-2 script arithmetic gives 512 steps for two rounds while the checkpoint records step 514; no confirmed cause is recorded, and the checkpoint step is authoritative. Lessons recorded in the recipe include: repeated/stagnating Phase-1 data slowed validation progress; raw one-shot poetry is far weaker than branched search + verifier + reranking; semantics is the ceiling at 127M.
 
----
+## Data sources and licensing (no raw data shipped)
 
-## بنية المستودع
+Scripts only name upstream sources; obtain each from its provider and comply with its terms. Full table in [`TRAINING_RECIPE.md` §10](TRAINING_RECIPE.md#10-data-sources-and-licensing-no-raw-data-shipped) and [`NOTICE`](NOTICE). In short: `HuggingFaceFW/fineweb-2` (`arb_Arab`, ODC-BY); `wikimedia/wikipedia` (`20231101.ar`, CC-BY-SA-3.0 + GFDL); `MoMonir/shamela_books_text_full` (permissive tag on the card, underlying book rights vary/unclear); `Abdou/arabic-tashkeel-dataset` (MIT per card, mixed origins in derived buckets); `arbml/Ashaar` (no explicit license on card); `MohamedRashad/arabic-billion-words` (Abu El-Khair, no explicit license on card); `Bayanat-Labs/open-arabic-books` (Hindawi; redistribution rights unclear); `ahmadsy/tashkeel-nano-1p1m` (diacritization model, check its card); `sboughorbel/tinystories_dataset_arabic` (English TinyStories generated with GPT-3.5/GPT-4 and machine-translated into Arabic; **v2 main pretraining only**, 26,787,550 tokens = 1.47% of the main stream, 0 in cooldown and v2.5 phases; no explicit license); `arabic_lexicon.txt` (777,848 words, source/license undocumented — **removed for good; optional external lexicon only**). All raw texts, `.bin` files, SFT files, validation sets and lexicons are **not included**.
+
+## Documentation map
+
+| Document | What it covers |
+|---|---|
+| [`README.ar.md`](README.ar.md) | Complete Arabic version of this README |
+| [`TRAINING_RECIPE.md`](TRAINING_RECIPE.md) | Full training recipe: tables, losses, provenance, gaps, lessons, data-source licensing |
+| [`eval/arudbench_ood/README.md`](eval/arudbench_ood/README.md) | ArudBench-OOD: 400 sealed tasks, suites, leakage guard, evaluator usage |
+| [`eval/results/README.md`](eval/results/README.md) | Component results and the raw author-reported branched run, with caveats |
+| [`scripts/README.md`](scripts/README.md) | Training/data-prep/tokenizer scripts: purposes, env vars, known non-runnable historical scripts |
+| [`app/README.md`](app/README.md) | Local three-mode desktop app: run from source, API summary, honest limits in the UI |
+| [`runtime_config.json`](runtime_config.json) / [`NOTICE`](NOTICE) | Machine-readable app runtime settings / license scope and per-source attribution |
+
+## Repository structure
 
 ```
 saaluk/
-├── README.md
-├── TRAINING_RECIPE.md           # وصفة التدريب الكاملة + الدروس + الفجوات
-├── LICENSE                     # AGPL-3.0-or-later (نص رسمي كامل)
-├── CITATION.cff
-├── NOTICE                       # نطاق التراخيص + نسب مصادر البيانات
-├── pyproject.toml / requirements.txt / requirements-scripts.txt
-├── .github/workflows/tests.yml  # CI خفيف: مدقق/مرمز/نتائج بدون torch
-├── runtime_config.json         # إعدادات تشغيل النسخ الثلاث (شعر/شات/base) + فروق HF
-├── src/arabic_poetry/
-│   ├── configuration_arabic_llm.py
-│   ├── modeling_arabic_llm.py  # ArabicLLMForCausalLM (متوافق مع transformers + generate + KV-cache)
-│   ├── verifier.py             # المُدقِّق العروضي المستقل (16 بحرًا)
-│   ├── lexicon.py              # دعم معجم خارجي اختياري فقط (لا ملف مرفق)
-│   ├── normalizer.py           # التطبيع القانوني للمُرمِّز
-│   ├── generation.py           # توليد خام + متشعّب + قصيدة + benchmark + فلاتر صارمة
-│   ├── cli.py                  # arabic-poetry verify|generate|benchmark|info
-│   └── py.typed
-├── tokenizer/
-│   ├── tokenizer.json          # مُرمِّز shair-hybrid-36k
-│   └── tokenizer_config.json
-├── scripts/
-│   ├── README.md               # شرح السكربتات والمتغيرات
-│   ├── convert_checkpoint.py   # تحويل v25_phase3_ep2.pt → مجلد Hugging Face
-│   ├── training/               # phase1/phase2/phase3 + chat_sft_v1 + model_utils
-│   ├── data_prep/              # بناء الخلائط، التنظيف، الفلترة، التشكيل، التحقق، SFT
-│   └── tokenizer/              # build_tokenizer.py, normalizer.py, embedding_init_plan.py, vocab_manifest.json
-├── app/                        # مصدر التطبيق المحلي ثلاثي الأوضاع (منقّح؛ بدون أوزان/معجم/ثنائيات)
-├── examples/                   # أمثلة تشغيل قصيرة
-├── eval/
-│   ├── arudbench_ood/          # المجموعة المختومة + evaluator.py + leakage_guard.py
-│   └── results/                # نتائج المكوّنات + branched_results.json + ملخص التحقق
-└── tests/                      # pytest (المُدقِّق والمعجم الخارجي والمُرمِّز والنتائج؛ النموذج عند ضبط ARABIC_POETRY_MODEL)
+├── README.md / README.ar.md     # this file / complete Arabic version
+├── TRAINING_RECIPE.md           # full training recipe + lessons + gaps
+├── LICENSE / NOTICE / CITATION.cff / runtime_config.json
+├── src/arabic_poetry/           # modeling, verifier.py (16 meters), generation.py, cli.py, lexicon.py, normalizer.py
+├── tokenizer/                   # tokenizer.json (shair-hybrid-36k) + tokenizer_config.json
+├── scripts/                     # convert_checkpoint.py; training/; data_prep/; tokenizer/
+├── app/                         # local three-mode app source (sanitized; no weights/lexicon/binaries)
+├── examples/                    # short runnable examples
+├── eval/                        # arudbench_ood/ (sealed benchmark) + results/ (raw JSON results)
+└── tests/                       # pytest; model tests need ARABIC_POETRY_MODEL set
 ```
 
----
-
-## الاختبارات
+## Tests
 
 ```bash
 pip install -e ".[dev]"
-pytest                                      # اختبارات بدون أوزان: المُدقِّق + المعجم + المُرمِّز + النتائج
-# مع اختبارات النموذج والتوليد (تحتاج أوزانًا محلية):
-ARABIC_POETRY_MODEL=models/saaluk/poetry pytest
+pytest                                      # no-weights tests: verifier + lexicon + tokenizer + results
+ARABIC_POETRY_MODEL=models/saaluk/poetry pytest   # plus model/generation tests (need local weights)
 ```
 
-على PowerShell: `$env:ARABIC_POETRY_MODEL="models/saaluk/poetry"; pytest`. الحالة الحالية للاختبارات بدون أوزان: **31 نجحت و8 تخطّت** (تشمل اختبارَي التحقق من `branched_results.json` وبصمته وإعادة التحقق 200/200). الـCI في `.github/workflows/tests.yml` يشغّل اختبارات المدقق والمُرمِّز والمعجم والمعيار والنتائج فقط بـ`pytest`+`tokenizers` دون torch؛ اختبارا النموذج والتوليد يحتاجان torch (والتوليد يحتاج أوزانًا محلية) فيُشغَّلان محليًا.
+On PowerShell: `$env:ARABIC_POETRY_MODEL="models/saaluk/poetry"; pytest`. Status at packaging without weights: **31 passed, 8 skipped** (including the two tests that check `branched_results.json`, its checksum and the 200/200 re-verification). CI (`.github/workflows/tests.yml`) runs only the verifier/tokenizer/lexicon/benchmark/results tests with `pytest` + `tokenizers`, without torch; the model and generation tests need torch (and local weights for generation) and run locally.
 
----
+## Checkpoint conversion
 
-## تحويل نقطة تفتيش التدريب الأصلية
-
-إذا كانت لديك `v25_phase3_ep2.pt` (قاموس `{"model", "step", "val_sft_loss"}`، fp32، مع `lm_head.weight` مرتبط):
+If you have the original `v25_phase3_ep2.pt` (a `{"model", "step", "val_sft_loss"}` dict, fp32, with tied `lm_head.weight`):
 
 ```bash
 python scripts/convert_checkpoint.py \
@@ -393,48 +252,22 @@ python scripts/convert_checkpoint.py \
   --output-dir /path/to/saaluk/poetry
 ```
 
-يفحص السكربت المفاتيح والأشكال والقيم اللانهائية والارتباط، يحذف `lm_head.weight` المكرر (لأنه مرتبط بـ `emb.weight`)، يحوّل إلى bf16 (أو `--dtype fp32`)، ويكتب `model.safetensors` مع بيانات وصفية (الخطوة، الخسارة، SHA-256 للمصدر) و`config.json`. ثم انسخ `tokenizer.json` و`tokenizer_config.json` و`configuration_arabic_llm.py` و`modeling_arabic_llm.py` (و`generation_config.json` المناسب) إلى مجلد الخرج.
+The script checks keys, shapes, non-finite values and tying, drops the duplicate `lm_head.weight` (tied to `emb.weight`), converts to bf16 (or `--dtype fp32`), and writes `model.safetensors` with metadata (step, loss, source SHA-256) plus `config.json`. Then copy `tokenizer.json`, `tokenizer_config.json`, `configuration_arabic_llm.py`, `modeling_arabic_llm.py` (and the matching `generation_config.json`) into the output folder. Architecture state-dict shapes: `emb.weight` (36864, 768, tied with `lm_head.weight`); per block `blocks.{0..13}.`: `norm1.weight` (768,), `attn.qkv.weight` (2304, 768), `attn.o_proj.weight` (768, 768), `norm2.weight` (768,), `mlp.w_gate_up.weight` (4096, 768, SwiGLU), `mlp.w_down.weight` (768, 2048); final `norm.weight` (768,).
 
-المعمارية (مفاتيح state_dict):
+## License
 
-```
-emb.weight                          (36864, 768)  ← مرتبط مع lm_head.weight
-blocks.{0..13}.norm1.weight         (768,)
-blocks.{0..13}.attn.qkv.weight      (2304, 768)   # Q,K,V مدمج
-blocks.{0..13}.attn.o_proj.weight   (768, 768)
-blocks.{0..13}.norm2.weight         (768,)
-blocks.{0..13}.mlp.w_gate_up.weight (4096, 768)   # gate + up مدمج (SwiGLU)
-blocks.{0..13}.mlp.w_down.weight    (768, 2048)
-norm.weight                         (768,)
-```
+The code package (this repository) and the weights package (Hugging Face) are **separate packages with separate licenses** — do not conflate them.
 
----
-
-## القيود
-
-- **المعنى والترابط الدلالي** هو الحد الأقصى الحالي؛ الوزن الصحيح لا يعني بيتًا جيد المعنى.
-- التوليد الخام غير موثوق عروضيًا؛ استخدم البروتوكول المتشعّب مع المُدقِّق.
-- **الحفظ:** قد يعيد النموذج أبياتًا/أشطرًا من الشعر الكلاسيكي؛ افحص الاقتباسات. (قابلية الاستعادة منخفضة لأن النموذج صغير، لكن لا توجد ضمانات.)
-- النطاق: الشعر الكلاسيكي المشكول بالكامل، 10 بحور و12 رويًا في البروتوكول؛ ليس للنثر غير المشكول أو اللهجات أو الشعر الحر/النبطي.
-- سياق 1,024 توكن. ليس أداة معرفة واقعية ولا يُستخدم للفتوى/الطب/القانون.
-- **تنبيه صريح:** قد يولّد النموذج ادعاءات دينية أو تراثية أو تاريخية غير صحيحة أو أحاديث/نقولًا ملفقة؛ لا تعتمد عليها ولا تنسبها لمصادرها دون تحقق بشري.
-- نسخة الشات 127M قد تخطئ في الحقائق أو تكرر أو تخرج عن الموضوع؛ إعدادات التكرار تقلل التكرار ولا تمنعه.
-- الأوزان عند نشرها لاحقًا تحت **CC-BY-NC-SA-4.0** (غير تجاري، المشاركة بالمثل، مع الإسناد)؛ الكود تحت **AGPL-3.0-or-later**. راجع حقوق المصادر أعلاه قبل أي استخدام تجاري.
-
----
-
-## الترخيص
-
-| الجزء | الرخصة |
+| Part | License |
 |---|---|
-| الكود: `src/` و`app/` و`scripts/` و`tests/` و`examples/` | **AGPL-3.0-or-later** — النص الرسمي الكامل في `LICENSE` |
-| التقييم والمعيار: `eval/` (ArudBench-OOD ونتائجه) | **CC-BY-NC-SA-4.0** — النص في `eval/arudbench_ood/LICENSE` |
-| المُرمِّز: `tokenizer/` | **CC-BY-NC-SA-4.0** |
-| التوثيق: هذا الملف و`TRAINING_RECIPE.md` وباقي ملفات الشرح | **CC-BY-NC-SA-4.0** |
-| أوزان النموذج على Hugging Face (مجلدات `base/` و`poetry/` و`chat/` وبطاقة النموذج) عند نشرها | **CC-BY-NC-SA-4.0** |
-| البيانات الخام الخارجية غير المرفقة | غير مغطاة بأي من الرخصتين — راجع شروط كل مصدر في جدول المصادر أعلاه وملف `NOTICE` |
+| Code: `src/`, `app/`, `scripts/`, `tests/`, `examples/` | **AGPL-3.0-or-later** — full official text in [`LICENSE`](LICENSE) |
+| Evaluation/benchmark: `eval/` (ArudBench-OOD and its results) | **CC-BY-NC-SA-4.0** — text in `eval/arudbench_ood/LICENSE` |
+| Tokenizer: `tokenizer/` | **CC-BY-NC-SA-4.0** |
+| Documentation: this file, `README.ar.md`, `TRAINING_RECIPE.md` and other docs | **CC-BY-NC-SA-4.0** |
+| Model weights on Hugging Face (`base/`, `poetry/`, `chat/` folders and model card) | **CC-BY-NC-SA-4.0** |
+| Raw third-party datasets (not included) | Covered by neither license — see the source table in `TRAINING_RECIPE.md` and `NOTICE` |
 
-## الاستشهاد
+## Citation
 
 ```bibtex
 @misc{arabic_poetry_v25,
@@ -445,9 +278,3 @@ norm.weight                         (768,)
   note         = {Weights: \url{https://huggingface.co/alucardx2010/saaluk}}
 }
 ```
-
-## شكر وتاريخ المشروع
-
-- v2 (الأساس): ~2.017 مليار توكن، مُرمِّز 32k؛ شمل التيار الأساسي 26.8 مليون توكن TinyStories عربية مترجمة آليًا (1.47%)، وصفرًا منها في الـcooldown والمراحل اللاحقة.
-- v2.5: توسيع المفردات إلى 36,864 + 500M توكن تدريب مستمر + 67.8M توكن mid-training + SFT (16,449 تدريب / 332 تحقق، دورتان) + Chat SFT v2.
-- تفاصيل المصادر والنتائج الكاملة في [`TRAINING_RECIPE.md`](TRAINING_RECIPE.md) و`eval/results/` وبطاقة النموذج على Hugging Face.

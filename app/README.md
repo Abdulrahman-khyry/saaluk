@@ -26,9 +26,9 @@ Requires Python ≥ 3.10 and `torch` (CPU or CUDA build). Web UI uses only Pytho
 standard-library HTTP server code; `pywebview` is optional (falls back to the
 default browser). There is no `transformers` dependency for the app.
 
-1. Create `app/model/` and place the checkpoints there (download weights from
-   the Hugging Face release after uploading; weights are not part of this
-   package):
+1. Create `app/model/` and place the original checkpoints there (weights are
+   not part of this code package; the converted bf16 weights are published
+   in the separate Hugging Face package `alucardx2010/saaluk`):
    - `app/model/v25_phase3_ep2.pt` (required for poetry mode)
    - `app/model/v25_chat_v2_ep3.pt` (optional)
    - `app/model/v25_phase2_r2_end.pt` (optional)

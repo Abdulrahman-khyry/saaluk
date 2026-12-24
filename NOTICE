@@ -6,7 +6,7 @@ License scope
 - Code (src/, app/, scripts/, tests/, examples/): AGPL-3.0-or-later.
   Full text in LICENSE.
 - Evaluation/benchmark (eval/), tokenizer (tokenizer/) and documentation
-  (README.md, TRAINING_RECIPE.md and other docs): CC-BY-NC-SA-4.0.
+  (README.md, README.ar.md, TRAINING_RECIPE.md and other docs): CC-BY-NC-SA-4.0.
   Full text in eval/arudbench_ood/LICENSE.
 - Model weights published on Hugging Face (base/, poetry/, chat/ folders
   and the model card): CC-BY-NC-SA-4.0.

@@ -39,12 +39,14 @@ Two spaces separate sadr and ajuz; `<|bahr:...|>` is one special token while
 
 | Checkpoint | Role | Recorded step | Recorded validation metric |
 |---|---|---:|---|
-| `v25_phase2_r2_end.pt` | End of Phase 2; source checkpoint for `base/` (weights not in ZIPs) | 514 | `val_loss=3.6537831723690033`, `m2_val_loss=2.508792970329523` |
-| `v25_phase3_ep2.pt` | Phase 3 poetry SFT; source checkpoint for `poetry/` (weights not in ZIPs) | 514 | `val_sft_loss=2.4977253618694486` |
-| `v25_chat_v2_ep3.pt` | Chat SFT v2; source checkpoint for `chat/` (weights not in ZIPs) | 1647 | `val_sft_loss=2.6253847694396972` |
+| `v25_phase2_r2_end.pt` | End of Phase 2; source checkpoint for `base/` (original `.pt` not in this repository) | 514 | `val_loss=3.6537831723690033`, `m2_val_loss=2.508792970329523` |
+| `v25_phase3_ep2.pt` | Phase 3 poetry SFT; source checkpoint for `poetry/` (original `.pt` not in this repository) | 514 | `val_sft_loss=2.4977253618694486` |
+| `v25_chat_v2_ep3.pt` | Chat SFT v2; source checkpoint for `chat/` (original `.pt` not in this repository) | 1647 | `val_sft_loss=2.6253847694396972` |
 
 These metadata values were read from the checkpoint dictionaries; none of the
-three `.pt` files is included in either release ZIP.
+three `.pt` files is included in this repository; the converted bf16
+weights are published in the separate Hugging Face package
+(`alucardx2010/saaluk`).
 
 ## 3. Phase 1 — continued pretraining (500M tokens)
 
@@ -181,9 +183,10 @@ script, exact LR values, cleaning criteria, token/example counts, epochs and
 hyperparameters are not recorded in the archive. The 1647 steps are
 also not reproduced by the recovered v1 script (514 steps at 64 examples/step
 for 16,449 examples), confirming that v2 used a different configuration.
-The chat checkpoint weights are not included in the no-weights release ZIP;
-the Hugging Face package only provides the self-contained `chat/` code/config
-folder.
+The original chat checkpoint `.pt` is not included in this code package;
+its converted bf16 weights are published in the separate Hugging Face
+package (`alucardx2010/saaluk`), in the self-contained `chat/` folder with
+its code/config.
 
 ## 7. Checkpoint lineage
 
@@ -279,7 +282,7 @@ providers and comply with their terms.
 | Evaluation/benchmark: `eval/` (ArudBench-OOD and its results) | **CC-BY-NC-SA-4.0** (`eval/arudbench_ood/LICENSE`) |
 | Tokenizer: `tokenizer/` | **CC-BY-NC-SA-4.0** |
 | Documentation: `README.md`, `TRAINING_RECIPE.md` and other docs | **CC-BY-NC-SA-4.0** |
-| Model weights on Hugging Face (`base/`, `poetry/`, `chat/` folders and model card), when published | **CC-BY-NC-SA-4.0** |
+| Model weights on Hugging Face (`base/`, `poetry/`, `chat/` folders and model card) | **CC-BY-NC-SA-4.0** |
 | Raw third-party datasets listed above | Not covered by either license and not redistributed; see `NOTICE` for attribution and per-source status |
 
 ## 12. Reference runtime settings (app) vs HF `generation_config.json`
