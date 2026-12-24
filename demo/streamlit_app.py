@@ -170,7 +170,7 @@ def poem_html(text: str) -> str:
 
 
 # =============================== UI ===============================
-st.set_page_config(page_title="Sa'luk 127M", page_icon="📜", layout="centered")
+st.set_page_config(page_title="Sa'luk v2.5 — 127M", page_icon="📜", layout="centered")
 st.markdown(
     """<style>
     .rtl {direction: rtl; text-align: right; white-space: pre-wrap; font-size: 1.1rem; line-height: 1.9;}
@@ -181,7 +181,7 @@ st.markdown(
     </style>""",
     unsafe_allow_html=True,
 )
-st.title("📜 Sa'luk 127M (صعلوك)")
+st.title("📜 Sa'luk v2.5 — 127M (صعلوك)")
 st.caption("A small (127M) Arabic language model for vocalized classical poetry · "
            "[Code](https://github.com/Abdulrahman-khyry/saaluk) · "
            "[Weights](https://huggingface.co/alucardx2010/saaluk)")
@@ -199,7 +199,7 @@ def render_model_caption() -> None:
 render_model_caption()
 
 tab_poetry, tab_chat, tab_base, tab_verify, tab_about = st.tabs(
-    ["🪶 Poetry", "💬 Chat", "✍️ Base completion", "🔍 Prosody verifier", "ℹ️ Limitations"])
+    ["✒️ Poetry", "💬 Chat", "✍️ Base completion", "🔍 Prosody verifier", "ℹ️ Limitations"])
 
 # ---------------- Poetry ----------------
 with tab_poetry:
@@ -221,7 +221,7 @@ with tab_poetry:
         render_model_caption()
         if final:
             st.success(f"{final.get('bayts')} verse(s) · {GEN_METER_LABEL.get(final.get('meter'), '')} · "
-                       f"rhyme {final.get('rawi')} · {final.get('elapsed_s')} s")
+                       f"rhyme {final.get('rawi')}\u200e · {final.get('elapsed_s')} s")
         if not text:
             st.warning("No verse passed verification. Try again or change meter / rhyme letter.")
 
@@ -235,7 +235,7 @@ with tab_chat:
     if st.session_state.chat and st.button("Clear chat"):
         st.session_state.chat = []
         st.rerun()
-    prompt = st.chat_input("Message in Arabic… (مثال: اهلا، ما هي عاصمة مصر؟)", max_chars=MAX_CHAT_CHARS)
+    prompt = st.chat_input("اكتب رسالة بالعربي… مثال: اهلا، ما هي عاصمة مصر؟", max_chars=MAX_CHAT_CHARS)
     if prompt and prompt.strip():
         prompt = prompt.strip()[:MAX_CHAT_CHARS]
         st.session_state.chat = (st.session_state.chat + [("user", prompt)])[-MAX_CHAT_HISTORY:]
