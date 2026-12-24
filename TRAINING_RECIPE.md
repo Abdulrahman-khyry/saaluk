@@ -19,7 +19,16 @@ it is marked **not recorded in the archive** rather than guessed.
 | Norm / position | RMSNorm (`eps=1e-6`, fp32), interleaved RoPE, `rope_theta=10000`, context 1,024 |
 | Vocabulary | 36,864 tokens (mod 64 = 0), hybrid prosody-aware BPE (`tokenizer-shair-hybrid-36k`) |
 | Tokenizer structure | 32,768 base tokens preserved from v2 + 4,096 new tokens: 96 special + 652 grapheme-atomic + 3,348 prosodic-syllable tokens |
-| Predecessor | v2: ~2.017B tokens, 32k tokenizer (according to archive README; not re-run here) |
+| Predecessor | v2: ~2.017B tokens, 32k tokenizer; see the TinyStories provenance correction below |
+
+**TinyStories provenance correction (2026-12-24).** The v2 main pretraining
+stream contained 1,817,684,746 tokens, including **26,787,550 tokens (1.47%)**
+from `sboughorbel/tinystories_dataset_arabic`, subsampled from an
+80,000,096-word raw slice. Per project records, the source is English
+TinyStories generated with GPT-3.5/GPT-4 and machine-translated into Arabic
+(NLLB-3B). It contributed **0 tokens** to the 199,824,359-token cooldown and
+was not part of the v2.5 Phase-1, Phase-2, or Phase-3 mixes. Earlier release
+text incorrectly described this dataset as excluded.
 
 Prompt/completion format for poetry and SFT:
 `<|bahr:{meter}|> <|rawi:{rawi}|>\n{sadr}  {ajuz}\n{sadr}  {ajuz}\n...` + EOS.
@@ -254,7 +263,7 @@ v2 model (~2.017B tokens, 32k vocab)
 | `MohamedRashad/arabic-billion-words` (Abu El-Khair) | Phase-1 news (60M quota) | No explicit license on card | No |
 | `Bayanat-Labs/open-arabic-books` (Hindawi) | Optional diacritized literary prose | Hindawi free-book terms; redistribution rights unclear | No |
 | `ahmadsy/tashkeel-nano-1p1m` | Diacritization model used by `diacritize_hindawi.py` | Check upstream model card | No |
-| `sboughorbel/tinystories_dataset_arabic` | Excluded in planning | No explicit license | No |
+| `sboughorbel/tinystories_dataset_arabic` | Machine-translated Arabic TinyStories; **included in v2 main pretraining only**: 26,787,550 tokens (1.47% of the main stream; 0 in cooldown and v2.5 phases) | No explicit license | No |
 | `arabic_lexicon.txt` (777,848 words) | Earlier optional lexicon filter | Source/license undocumented | **No — removed; optional external lexicon only** |
 
 Raw datasets, validation corpora, tokenized binaries and the lexicon are

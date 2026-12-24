@@ -39,7 +39,12 @@ the time of use; it is not a claim that every source permits every use.
   Hindawi free-book terms; redistribution rights are not clear.
 - ahmadsy/tashkeel-nano-1p1m — diacritization model used by
   scripts/data_prep/diacritize_hindawi.py. See its upstream model card.
-- sboughorbel/tinystories_dataset_arabic — considered and excluded.
+- sboughorbel/tinystories_dataset_arabic — Arabic TinyStories: English
+  stories generated with GPT-3.5/GPT-4 and machine-translated into Arabic.
+  Included only in the v2 main pretraining stream: 26,787,550 tokens
+  (1.47% of that stream), subsampled from an 80,000,096-word raw slice;
+  0 tokens in cooldown and the v2.5 phases. No explicit license declared
+  on the dataset card; raw data is not redistributed here.
 - arabic_lexicon.txt (777,848 words) — formerly used as an optional
   lexicon filter; source/license undocumented, therefore NOT included
   in this release. An external lexicon can be supplied explicitly.
