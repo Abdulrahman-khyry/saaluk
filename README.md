@@ -39,7 +39,7 @@ Real screenshots from running Sa'luk locally, with no cosmetic selection:
 
 ## What's in this repository
 
-- **Architecture** compatible with Hugging Face `transformers` (`ArabicLLMForCausalLM`), same weight keys as training, plus the **independent prosody verifier** (`src/arabic_poetry/verifier.py`, 16 meters, no heavy dependencies).
+- **Architecture** compatible with Hugging Face `transformers` (`ArabicLLMForCausalLM`), same weight keys as training, plus the **independent prosody verifier** (`src/arabic_poetry/verifier.py`, 16 meters, Classical Khalil mode vs Strict generation mode, no heavy dependencies) and the **high-precision Nahw & diacritic integrity auditor** (`src/arabic_poetry/fluency.py` — surface syntax & vocalization rules, not a full semantic parser).
 - **Branched generation pipeline** used in the 100-request experiment, multi-bayt poem extension, raw generation, and the local app's runtime preset (`runtime_config.json`).
 - **Strict post-verifier filters by default** for iqwaa (الإقواء, unified rawi vowel/majra), itaa (الإيطاء, no repeated rhyme word) and ha-wasl (هاء الوصل) consistency, instead of reranking penalties only.
 - **No bundled lexicon:** there is no `arabic_lexicon.txt` in the package; an external lexicon can be passed explicitly via `--use-lexicon --lexicon-path ...` or `ARABIC_LEXICON_PATH`.
@@ -53,8 +53,8 @@ Verified during packaging (JSON records in [`eval/results/`](eval/results/README
 
 | Component | Result |
 |---|---|
-| Prosody verifier (227 cases: 187 valid + 40 broken, 16 meters) | Valid recall 187/187 (100%); broken specificity 39/40 (97.5%); overall 99.56%; rawi extraction 99.47%; latency 0.2–0.279 ms/bayt; inter-verifier agreement 100% (kappa 1.0) |
-| Saved branched search (`branched_results.json`) | 200 requests (100 with lexicon + 100 without), all successful (100/100 per mode); every saved bayt re-verified with `ArudVerifier` during packaging → **200/200** matching target meter and rawi; 68 unique `(meter, rawi)` pairs per mode; mean tries 31.76 sadr / 21.27 ajuz with lexicon, 27.58 / 12.11 without |
+| Prosody verifier (current hardened v3 in CI) | Two modes: **Classical mode** (`allow_rare_zihafat=True`, includes rare Khalil zihafat like الشكل، كف مستفعِ لُ، الخبل، الوقص، الخزل) and **Strict generation mode** (`allow_rare_zihafat=False`, mainstream subset used in branched search & DPO). Committed CI suites: `test_verifier_redteam.py` (**100/100** classical verses across 16 meters + **50/50** single-bayt attacks + **6/6** poem attacks + **6/6** dual-mode rare-zihaf tests) and `test_fluency.py` (**100/100** classical zero-false-positive Nahw/diacritic checks). Measured latency on CPU: **~1.0–1.5 ms/bayt** (up from 0.2–0.28 ms/bayt in the simpler historical v2.5 snapshot in `eval/results/verifier_benchmark_results.json`, 227 cases: 187/187 valid, 39/40 broken) |
+| Saved branched search (`branched_results.json`) | Historical v2.5 snapshot (200 requests: 100 with lexicon + 100 without, SHA-256 locked). Under the original packaging verifier all **200/200** matched target meter and rawi; under the current hardened Khalil rules (`test_branched_results.py`) **182/200** pass legacy lattice mode, **108/200** pass strict classical mode, and **105/200** pass strict generation mode (rawi still 200/200); mean tries 31.76 sadr / 21.27 ajuz with lexicon, 27.58 / 12.11 without |
 | ArudBench-OOD | 400 tasks (80/80/100/60/80 across five suites), 64 held-out poets, held-out rhymes ظ/ض, 7/7 SHA-256 checksums valid; recorded PASS is for **benchmark construction and leakage isolation, not a model score** |
 | Tokenizer (9 tests) | All PASS; lossless round-trip 392/392; byte fallback = 0; vocalized-poetry fertility 2.8911 tok/word vs 6.8626 for v2; 27.12 tok/bayt vs 64.37; unvocalized prose 100% identical to v2; rawi boundary 105/105 |
 | Weights / export | 127,424,256 unique parameters; no NaN/Inf; full key/shape match; `emb.weight`/`lm_head.weight` tied; recomputed `val_sft_loss` 2.4975–2.4985 vs recorded 2.4977; bf16 export top-1 agreement 100% with fp32 original on a fixed probe (mean logit difference 0.033); KV-cache matches full inference within ~2e-6 in fp32 |
@@ -258,7 +258,7 @@ pytest                                      # no-weights tests: verifier + lexic
 ARABIC_POETRY_MODEL=models/saaluk/poetry pytest   # plus model/generation tests (need local weights)
 ```
 
-On PowerShell: `$env:ARABIC_POETRY_MODEL="models/saaluk/poetry"; pytest`. Status at packaging without weights: **31 passed, 8 skipped** (including the two tests that check `branched_results.json`, its checksum and the 200/200 re-verification). CI (`.github/workflows/tests.yml`) runs only the verifier/tokenizer/lexicon/benchmark/results tests with `pytest` + `tokenizers`, without torch; the model and generation tests need torch (and local weights for generation) and run locally.
+On PowerShell: `$env:ARABIC_POETRY_MODEL="models/saaluk/poetry"; pytest`. CI (`.github/workflows/tests.yml`) runs the full no-torch suite (`test_verifier.py`, `test_verifier_redteam.py`, `test_fluency.py`, `test_tokenizer.py`, `test_lexicon.py`, `test_arudbench.py`, `test_branched_results.py`) on Python 3.11 and 3.12; the model and generation tests need torch (and local weights for generation) and run locally.
 
 ## Checkpoint conversion
 

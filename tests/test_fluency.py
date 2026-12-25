@@ -54,6 +54,14 @@ CLASSICAL_MASTERPIECES = [
     ("Definite invariant (الَّذِي / الَّذِينَ) + plural/dual", "سَلَامٌ عَلَى الَّذِينَ مَضَوْا كِرَامًا", "وَعَنْ ذِكْرِ الْمُقِيمِينَ فِي الْعَالَمِينَ"),
     ("Interrogative مَنْ + definite nominative", "وَمَنْ الْكَرِيمُ إِذَا دَجَا لَيْلُ الْوَغَى", "فَالسَّيْفُ يُنْبِئُ عَنْ عُلَا الْفُرْسَانِ"),
     ("Defective jussives (يَدْعُ/يَرْجُ/يَغْزُ) & doubled (يَشُدَّ)", "وَلَمْ يَدْعُ إِلَّا اللَّهَ فِي كُلِّ كُرْبَةٍ", "وَلَمْ يَرْجُ غَيْرَ الْمَجْدِ حِينَ يَشُدُّ"),
+    ("Pronoun-suffixed prepositions (فِيَّ / عَلَيَّ) + nominative", "فِيَّ الشَّوْقُ يَغْلِي وَالْجَوَى مُتَوَقِّدٌ", "وَعَلَيَّ الدَّيْنُ يَبْقَى لِلْكِرَامِ مُخَلَّدَا"),
+    ("Verb عَنَّ (shadda) + nominative subject", "عَنَّ الْخَيَالُ بِلَيْلٍ طَالَ مَوْعِدُهُ", "وَمَنَّ الْكَرِيمُ بِجُودٍ لَا يُقَارَنُ"),
+    ("Noun أَلَمٌ (pain) & past verb لَمَّ / أَلَمَّ before present verb", "بِي أَلَمٌ يَجُولُ فِي الصَّدْرِ دَائِمًا", "أَلَمَّ يَزُورُ الطَّيْفُ قَلْبِي الْمُتَيَّمَا"),
+    ("Jussive with plural pronoun damma (لَمْ يَأْتِكُمُ / لَمْ يَنْصُرْهُمُ)", "وَلَمْ يَأْتِكُمُ النَّذِيرُ بِغَفْلَةٍ", "فَلَمْ يَنْصُرْهُمُ الْقَوْمُ فِي يَوْمِ الْوَغَى"),
+    ("Form VIII indefinite masdars (الْتِفَاتًا / الْتِزَامًا / الْتِقَاءً)", "مَضَى فِي الدَّرْبِ لَا يُبْدِي الْتِفَاتًا", "وَصَارَ بِالْتِزَامٍ يَرْتَجِي الْتِقَاءً"),
+    ("Attached لِلْـ with invariant (لِلْآنَ / وَلِلَّذِينَ)", "بَقِيتُ لِلْآنَ فِي شَوْقٍ وَتَذْكَارِ", "وَلِلَّذِينَ مَضَوْا فِي الْمَجْدِ أَشْعَارِي"),
+    ("Compound number 11-19 (فِي الْخَمْسَةَ عَشَرَ)", "مَكَثْنَا فِي الْخَمْسَةَ عَشَرَ يَوْمًا", "نُقَاسِمُ الْكِرَامَ الزَّادَ وَالْأَمْنَا"),
+    ("Classical Kufan مِنْ عَلَى", "نَزَلَ الْفَارِسُ مِنْ عَلَى ظَهْرِ جَوَادِهِ", "وَمَضَى إِلَى سَاحِ الْوَغَى مُتَقَدِّمَا"),
 ]
 
 
@@ -87,7 +95,7 @@ HARD_ERROR_CASES = [
     ("mid-word ta marbuta (رَحْمَةُهُ)", "أَفَاضَ عَلَيْنَا رَحْمَةُهُ وَعَطَاءَهُ", "فَعِشْنَا بِخَيْرٍ فِي ظِلَالِ نَعِيمِهِ", "تاء مربوطة"),
     ("mid-word alif maqsura (هُدَىهُ)", "تَبِعْنَا هُدَىهُ فِي الدُّرُوبِ جَمِيعِهَا", "فَكَانَ لَنَا نُورًا يَضِيءُ سَبِيلَنَا", "ألف مقصورة"),
     ("corrupted اأ spelling (رِيَاأَ)", "تَرَكْتُ رِيَاأَ النَّاسِ فِي كُلِّ مَجْلِسٍ", "وَعِشْتُ نَقِيَّ الْقَلْبِ دُونَ تَكَلُّفِ", "إملاء فاسد"),
-    ("consecutive prepositions (مِنْ عَلَى)", "أَتَيْتُ مِنْ عَلَى السَّفْحِ الْبَعِيدِ مُبَادِرًا", "لِأَلْقَى حَبِيبًا فِي الدِّيَارِ مُقِيمَا", "تتابع حرفَي جر"),
+    ("consecutive prepositions (فِي عَلَى)", "أَتَيْتُ فِي عَلَى السَّفْحِ الْبَعِيدِ مُبَادِرًا", "لِأَلْقَى حَبِيبًا فِي الدِّيَارِ مُقِيمَا", "تتابع حرفَي جر"),
     ("dangling article at sadr end (الْ)", "مَشَيْنَا إِلَى سَاحِ الْوَغَى وَسُيُوفُنَا الْ", "بَوَارِقُ تَهْوِي فَوْقَ هَامِ الْمُعَانِدِ", "بتر أداة"),
     ("dangling function word at ajuz end (فِي)", "قَضَيْنَا لَيَالِي الْعُمْرِ فِي طَلَبِ الْعُلَا", "وَخُضْنَا بِحَارَ الشَّوْقِ وَالْحُبِّ فِي", "نهاية بيت معلّقة"),
 ]
@@ -153,3 +161,15 @@ def test_audit_poem_clean_and_broken(auditor: ArabicFluencyAuditor) -> None:
     assert pf_bad.valid_bayts == 2
     assert pf_bad.num_bayts == 3
     assert any(e.startswith("البيت 3:") for e in pf_bad.hard_errors)
+
+
+def test_fluency_zero_false_positives_across_classical_100(auditor: ArabicFluencyAuditor) -> None:
+    """Stress-test Nahw & diacritic auditor across all 100 classical masterpieces."""
+    from test_verifier_redteam import CLASSICAL_100
+
+    failures = []
+    for vid, _meter, sadr, ajuz in CLASSICAL_100:
+        res = auditor.audit_bayt(sadr, ajuz)
+        if not res.ok:
+            failures.append((vid, res.hard_errors))
+    assert not failures, f"False positives on classical masterpieces: {failures}"

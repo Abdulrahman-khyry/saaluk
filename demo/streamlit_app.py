@@ -903,6 +903,11 @@ with tab_verify:
         ["Single verse (بيت واحد)", "Full poem (قصيدة كاملة)"],
         horizontal=True,
     )
+    classical_zihafat = st.checkbox(
+        "الوضع الخليلي الكامل (يقبل الزحافات الكلاسيكية النادرة كالشكل والوقص والخزل والخبل وكف مستفعِ لُ)",
+        value=True,
+        help="أغلق هذا الخيار لتفعيل الوضع الصارم المستخدم في التوليد (يرفض الزحافات النادرة/الثقيلة).",
+    )
 
     if verify_mode.startswith("Single"):
         preset_names = list(VERIFY_PRESETS.keys())
@@ -930,6 +935,7 @@ with tab_verify:
                     sadr_clean,
                     ajuz_clean,
                     target_meter=None if target == "auto" else target,
+                    allow_rare_zihafat=classical_zihafat,
                 )
                 fr = get_fluency().audit_bayt(sadr_clean, ajuz_clean)
                 ms = (time.perf_counter() - t0) * 1000
@@ -1051,6 +1057,7 @@ with tab_verify:
                     pr = get_verifier().evaluate_poem(
                         parsed_bayts[:16],
                         target_meter=None if target == "auto" else target,
+                        allow_rare_zihafat=classical_zihafat,
                     )
                     pf = get_fluency().audit_poem(parsed_bayts[:16])
                     ms = (time.perf_counter() - t0) * 1000

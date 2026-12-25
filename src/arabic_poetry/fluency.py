@@ -135,8 +135,10 @@ def _segment_graphemes(word: str) -> List[Tuple[str, List[str]]]:
 def _is_definite_al_word(g: Sequence[Tuple[str, List[str]]], start: int = 0) -> bool:
     """True if graphemes[start:] genuinely starts with the Arabic definite article الـ.
 
-    Requires explicit lunar `الْـ` (SUKUN on lam) or solar `ال + Cّ` (SHADDA on a sun letter),
-    or geminated `اللّـ` (like الليل/الذي), so words like `بَالِغًا` or `وَالِدًا` are NEVER matched.
+    Requires explicit lunar `الْـ` before a MOON letter (excludes Form VIII indefinite
+    masdars like الْتِفَاتًا / الْتِزَامًا / الْتِقَاءً where ت is a sun letter), or solar
+    `ال + Cّ` (SHADDA on a sun letter), or geminated `اللّـ` (like الليل/الذي), so words
+    like `بَالِغًا` or `وَالِدًا` are NEVER matched.
     """
     n = len(g)
     if start + 2 >= n:
@@ -148,8 +150,8 @@ def _is_definite_al_word(g: Sequence[Tuple[str, List[str]]], start: int = 0) -> 
         return False
     if c1 != "ل":
         return False
-    # Lunar definite article: الْـ
-    if SUKUN_CH in d1:
+    # Lunar definite article: الْـ + moon letter (never sun letter -> excludes الْتِزَامًا / الْتِفَاتًا)
+    if SUKUN_CH in d1 and c2 not in SUN_LETTERS:
         return True
     # Solar definite article: ال + sun-letter with shadda (lam unvocalized)
     if not d1 and c2 in SUN_LETTERS and SHADDA_CH in d2:
@@ -229,27 +231,68 @@ def _is_pronoun_suffixed_noun(g: Sequence[Tuple[str, List[str]]]) -> bool:
 
 
 def _is_standalone_prep(word: str, g: Sequence[Tuple[str, List[str]]]) -> bool:
-    """True only when `word` is unambiguously a preposition (excludes interrogative مَنْ / مَنِ)."""
+    """True only when `word` is unambiguously a standalone preposition.
+
+    Excludes interrogative مَنْ, verbs عَنَّ/مَنَّ, and pronoun-suffixed فِيَّ/عَلَيَّ/إِلَيَّ.
+    """
     skel = DIAC_STRIP_RE.sub("", word)
-    if skel not in STANDALONE_PREPS:
+    if skel not in STANDALONE_PREPS or not g:
+        return False
+    # Standalone prepositions NEVER carry shadda (excludes فِيَّ، عَنَّ، مَنَّ، عَلَىَّ، إِلَىَّ)
+    if any(SHADDA_CH in ds for _, ds in g):
         return False
     if skel == "من":
         # Must have KASRA on م (مِنْ / مِنَ), NEVER FATHA (مَنْ = who!)
-        return bool(g) and KASRA_CH in g[0][1]
+        return KASRA_CH in g[0][1]
+    if skel == "في":
+        # Final ي must be bare madd (excludes فِيَّ / فِيَ = in me)
+        return len(g) == 2 and not g[1][1]
+    if skel == "عن":
+        # Must be عَنْ / عَنِ (excludes verbs/nouns with fatha/damma/tanwin on ن)
+        return len(g) == 2 and FATHA_CH in g[0][1] and not (set(g[1][1]) & {FATHA_CH, DAMMA_CH, TAN_F, TAN_D, TAN_K})
     return True
 
 
-def _check_definite_genitive(word: str, g: Sequence[Tuple[str, List[str]]], is_hemistich_end: bool) -> Optional[str]:
+def _is_jazm_particle(word: str, g: Sequence[Tuple[str, List[str]]]) -> bool:
+    """True only for genuine jussive particles (لَمْ/وَلَمْ/فَلَمْ/أَلَمْ), excluding nouns like أَلَمٌ and verbs لَمَّ/أَلَمَّ."""
+    skel = DIAC_STRIP_RE.sub("", word)
+    if skel not in JAZM_PARTICLES or len(g) < 2:
+        return False
+    # Final م must carry SUKUN or epenthetic KASRA (لَمِ), NEVER shadda/fatha/damma/tanwin
+    m_ds = set(g[-1][1])
+    if SHADDA_CH in m_ds:
+        return False
+    if not (m_ds & {SUKUN_CH, KASRA_CH}):
+        return False
+    if m_ds & {FATHA_CH, DAMMA_CH, TAN_F, TAN_D, TAN_K}:
+        return False
+    # For أَلَمْ / الم, verify ل carries FATHA (excludes أَلِمَ)
+    if skel in ("ألم", "الم") and len(g) >= 3 and FATHA_CH not in g[1][1]:
+        return False
+    return True
+
+
+def _check_definite_genitive(
+    word: str,
+    g: Sequence[Tuple[str, List[str]]],
+    is_hemistich_end: bool,
+    next_skel: str = "",
+) -> Optional[str]:
     """Verify a definite `الـ`-noun governed by a preposition does not carry nominative/accusative case."""
     if not g:
         return None
     skel = DIAC_STRIP_RE.sub("", word)
-    # Strip leading و/ف/ب/ك/ل for invariant lookup
+    # Strip leading clitics for invariant lookup (including لِلْـ / وَلِلْـ / فَلِلْـ where alif drops)
     core_skel = skel
-    for pref in ("وب", "فب", "وك", "فك", "و", "ف", "ب", "ك", "ل"):
-        if core_skel.startswith(pref + "ال"):
-            core_skel = core_skel[len(pref):]
+    for pref in ("ولل", "فلل", "لل"):
+        if core_skel.startswith(pref) and len(core_skel) > len(pref) + 1:
+            core_skel = "ال" + core_skel[len(pref):]
             break
+    else:
+        for pref in ("وب", "فب", "وك", "فك", "و", "ف", "ب", "ك", "ل"):
+            if core_skel.startswith(pref + "ال"):
+                core_skel = core_skel[len(pref):]
+                break
     if core_skel in DEFINITE_INVARIANT:
         return None
     if _is_plural_or_dual_ending(skel, g):
@@ -263,12 +306,13 @@ def _check_definite_genitive(word: str, g: Sequence[Tuple[str, List[str]]], is_h
 
     last_c, last_ds = g[-1]
     last_set = set(last_ds)
-    # Definite noun governed by a preposition CANNOT take DAMMA or FATHA (unless pronoun suffix, impossible on الـ!)
+    # Definite noun governed by a preposition CANNOT take DAMMA or FATHA
     if DAMMA_CH in last_set or TAN_D in last_set:
         return f"خطأ نحوي: رفع المجرور المعرّف بـ (ال) في ({word})"
     if FATHA_CH in last_set or TAN_F in last_set:
-        # Exclude rare `عَلَى اللَّهَ`? No, اللَّهِ MUST be kasra! Exclude indeclinable `الْآنَ` (already in DEFINITE_INVARIANT).
-        # Exclude feminine sound plural? No, جمع المؤنث السالم يُجر بالكسرة (بِالصَّالِحَاتِ)!
+        # Compound numbers 11-19 (e.g. فِي الْخَمْسَةَ عَشَرَ) are مبني على فتح الجزأين
+        if next_skel in ("عشر", "عشرة"):
+            return None
         return f"خطأ نحوي: نصب المجرور المعرّف بـ (ال) في ({word})"
     return None
 
@@ -292,6 +336,7 @@ class ArabicFluencyAuditor:
         for w_idx, raw_w in enumerate(words):
             is_last = (w_idx == len(words) - 1)
             skel = DIAC_STRIP_RE.sub("", raw_w)
+            next_skel = DIAC_STRIP_RE.sub("", words[w_idx + 1]) if not is_last else ""
             g = _segment_graphemes(raw_w)
             if not g:
                 continue
@@ -340,33 +385,37 @@ class ArabicFluencyAuditor:
             if has_def_al and has_tanwin:
                 hard.append(f"اجتماع أداة التعريف (ال) والتنوين في ({raw_w})")
 
-            # 3. Consecutive standalone prepositions (e.g., فِي عَلَى / مِنْ إِلَى)
+            # 3. Consecutive standalone prepositions (e.g., فِي عَلَى / مِنْ إِلَى; exempts classical مِنْ عَلَى)
             cur_is_prep = _is_standalone_prep(raw_w, g)
-            if prev_was_prep and cur_is_prep:
+            prev_skel = DIAC_STRIP_RE.sub("", prev_word) if prev_word else ""
+            if prev_was_prep and cur_is_prep and (prev_skel, skel) != ("من", "على"):
                 hard.append(f"تتابع حرفَي جر ({prev_word} {raw_w})")
 
             # 4. Definite `الـ`-noun case check after standalone preposition
             if prev_was_prep and _is_definite_al_word(g, 0):
-                err = _check_definite_genitive(raw_w, g, is_hemistich_end=is_last)
+                err = _check_definite_genitive(raw_w, g, is_hemistich_end=is_last, next_skel=next_skel)
                 if err:
                     hard.append(err)
 
             # 5. Definite attached-preposition (`بِالْـ` / `كَالْـ` / `لِلْـ`) case check
             is_att_prep, _ = _is_attached_prep_definite(g)
             if is_att_prep:
-                err = _check_definite_genitive(raw_w, g, is_hemistich_end=is_last)
+                err = _check_definite_genitive(raw_w, g, is_hemistich_end=is_last, next_skel=next_skel)
                 if err:
                     hard.append(err)
 
             # 6. Indicative (`DAMMA`) sound present verb after jussive `لَمْ`
-            # Exempt 3-letter Form I defective-waw jussives: يَـ[Cْ]ـ[Cُ] (e.g., لَمْ يَعْفُ، لَمْ يَدْعُ، لَمْ يَرْجُ)
+            # Exempt:
+            #   - 3-letter Form I defective-waw jussives: يَـ[Cْ]ـ[Cُ] (لَمْ يَعْفُ، لَمْ يَدْعُ، لَمْ يَرْجُ)
+            #   - Attached plural pronouns ـكُمُ / ـهُمُ (ضم ميم الجمع للوزن/الوصل: لَمْ يَأْتِكُمُ، لَمْ يَنْصُرْهُمُ)
             if prev_was_jazm and len(g) >= 3:
                 c0, d0 = g[0]
                 lc, lds = g[-1]
                 is_defective_jussive_waw = (len(g) == 3 and SUKUN_CH in g[1][1])
-                # Present verb prefix (يَ/يُ/تَ/تُ/نَ/نُ/أَ/أُ), ending in bare DAMMA (not shadda+damma doubled verb, not pronoun suffix)
+                is_plural_pron_damma = (lc == "م" and len(g) >= 2 and g[-2][0] in ("ه", "ك"))
                 if (
                     not is_defective_jussive_waw
+                    and not is_plural_pron_damma
                     and c0 in ("ي", "ت", "ن", "أ")
                     and bool(set(d0) & {FATHA_CH, DAMMA_CH})
                     and DAMMA_CH in lds
@@ -392,7 +441,7 @@ class ArabicFluencyAuditor:
             prev_word = raw_w
             prev_g = g
             prev_was_prep = cur_is_prep
-            prev_was_jazm = (skel in JAZM_PARTICLES)
+            prev_was_jazm = _is_jazm_particle(raw_w, g)
 
         return hard, soft
 

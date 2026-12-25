@@ -525,7 +525,7 @@ def _branched_core(
                     if ajuz_extra_filter is not None and not ajuz_extra_filter(sadr, ajuz):
                         continue
                     check = verifier.evaluate_bayt(
-                        sadr, ajuz, target_meter=meter, strict_arud=True, allow_tasri=allow_tasri
+                        sadr, ajuz, target_meter=meter, strict_arud=True, allow_tasri=allow_tasri, allow_rare_zihafat=False
                     )
                     if not (check.valid and check.detected_meter == meter and check.rawi == rawi):
                         continue
@@ -686,7 +686,7 @@ def generate_poem(
         bayts.append(best)
         best_sadr, best_ajuz = best.split("  ", 1)
         best_eval = verifier.evaluate_bayt(
-            best_sadr, best_ajuz, target_meter=meter, strict_arud=True, allow_tasri=(bayt_idx == 0)
+            best_sadr, best_ajuz, target_meter=meter, strict_arud=True, allow_tasri=(bayt_idx == 0), allow_rare_zihafat=False
         )
         used_rhymes.add(norm_word(best_ajuz.split()[-1]))
         used_starts.add(tuple(norm_word(w) for w in best_sadr.split()[:2]))

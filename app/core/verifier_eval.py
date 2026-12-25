@@ -307,18 +307,21 @@ FootSpec = Dict[str, str]  # weight_pattern -> Arabic taf'ila name
 FT_FAULUN_HASHW: FootSpec = {"LHH": "فَعُولُنْ", "LHL": "فَعُولُ"}
 FT_FAULUN_START: FootSpec = {"LHH": "فَعُولُنْ", "LHL": "فَعُولُ", "HH": "فَعْلُنْ(ثلم)"}
 FT_FAULUN_END: FootSpec = {
-    "LHH": "فَعُولُنْ", "LS": "فَعُولْ", "LH": "فَعُو", "H": "فَعْ", "LHL": "فَعُولُ", "LHS": "فَعُولَانْ"
+    "LHH": "فَعُولُنْ", "LS": "فَعُولْ", "LH": "فَعُو", "H": "فَعْ", "LHL": "فَعُولُ"
 }
 
 FT_MAFAILUN_HASHW: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHLH": "مَفَاعِلُنْ", "LHHL": "مَفَاعِيلُ"}
 FT_HAZAJ_HASHW: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHHL": "مَفَاعِيلُ"}
-FT_TAWIL_END: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHLH": "مَفَاعِلُنْ", "LHH": "فَعُولُنْ", "LHS": "مَفَاعِيلْ"}
+FT_TAWIL_END: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHLH": "مَفَاعِلُنْ", "LHH": "فَعُولُنْ"}
 FT_HAZAJ_END: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHH": "فَعُولُنْ", "LHHL": "مَفَاعِيلُ"}
 
 FT_MUFAALATUN: FootSpec = {"LHLLH": "مُفَاعَلَتُنْ", "LHHH": "مُفَاعَلْتُنْ"}
-FT_WAFIR_END: FootSpec = {"LHH": "فَعُولُنْ", "LHS": "فَعُولَانْ"}
+FT_WAFIR_END: FootSpec = {"LHH": "فَعُولُنْ"}
 
-FT_MUSTAFILUN: FootSpec = {"HHLH": "مُسْتَفْعِلُنْ", "LHLH": "مُتَفْعِلُنْ", "HLLH": "مُسْتَعِلُنْ"}
+FT_MUSTAFILUN: FootSpec = {
+    "HHLH": "مُسْتَفْعِلُنْ", "LHLH": "مُتَفْعِلُنْ", "HLLH": "مُسْتَعِلُنْ",
+    "LLLH": "مُتَعِلُنْ(خبل)",
+}
 FT_MUSTAFILUN_RAJAZ: FootSpec = {
     "HHLH": "مُسْتَفْعِلُنْ", "LHLH": "مُتَفْعِلُنْ", "HLLH": "مُسْتَعِلُنْ", "LLLH": "مُتَعِلُنْ"
 }
@@ -328,13 +331,16 @@ FT_RAJAZ_END: FootSpec = {
 }
 
 FT_FAILUN_HASHW: FootSpec = {"HLH": "فَاعِلُنْ", "LLH": "فَعِلُنْ"}
-FT_BASIT_END: FootSpec = {"LLH": "فَعِلُنْ", "HH": "فَعْلُنْ", "HLH": "فَاعِلُنْ", "HS": "فَعْلَانْ"}
+FT_BASIT_END: FootSpec = {"LLH": "فَعِلُنْ", "HH": "فَعْلُنْ", "HLH": "فَاعِلُنْ"}
 FT_BASIT_MAJZU_END: FootSpec = {
     "HHLH": "مُسْتَفْعِلُنْ", "HHH": "مَفْعُولُنْ", "LHLH": "مُتَفْعِلُنْ",
     "LHH": "فَعُولُنْ", "HHLS": "مُسْتَفْعِلَانْ",
 }
 
-FT_MUTAFAILUN: FootSpec = {"LLHLH": "مُتَفَاعِلُنْ", "HHLH": "مُتْفَاعِلُنْ"}
+FT_MUTAFAILUN: FootSpec = {
+    "LLHLH": "مُتَفَاعِلُنْ", "HHLH": "مُتْفَاعِلُنْ",
+    "LHLH": "مُفَاعِلُنْ(وقص)", "HLLH": "مُتْفَعِلُنْ(خزل)",
+}
 FT_KAMIL_END: FootSpec = {
     "LLHLH": "مُتَفَاعِلُنْ", "HHLH": "مُتْفَاعِلُنْ",
     "LLHH": "مُتَفَاعِلْ", "HHH": "مُتْفَاعِلْ",
@@ -349,7 +355,10 @@ FT_KAMIL_MAJZU_END: FootSpec = {
 }
 
 FT_FAILATUN: FootSpec = {"HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ"}
-FT_FAILATUN_KAF: FootSpec = {"HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ", "HLHL": "فَاعِلَاتُ"}
+FT_FAILATUN_KAF: FootSpec = {
+    "HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ",
+    "HLHL": "فَاعِلَاتُ", "LLHL": "فَعِلَاتُ(شكل)",
+}
 FT_RAMAL_END: FootSpec = {
     "HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ",
     "HLH": "فَاعِلُنْ", "LLH": "فَعِلُنْ",
@@ -362,12 +371,19 @@ FT_MADID_END: FootSpec = {
     "HH": "فَعْلُنْ", "HLS": "فَاعِلَانْ", "LLS": "فَعِلَانْ", "HLHL": "فَاعِلَاتُ",
 }
 # In Khafif & Mujtath, مُسْتَفْعِ لُنْ contains a separated watad (تَفْعِ), so طيّ (HLLH) is forbidden by Al-Khalil.
-FT_KHAFIF_MID: FootSpec = {"HHLH": "مُسْتَفْعِ لُنْ", "LHLH": "مُتَفْعِ لُنْ"}
+# Classical كفّ (HHLL) and شكل (LHLL) are allowed only in classical mode (allow_rare_zihafat=True).
+FT_KHAFIF_MID: FootSpec = {
+    "HHLH": "مُسْتَفْعِ لُنْ", "LHLH": "مُتَفْعِ لُنْ",
+    "HHLL": "مُسْتَفْعِ لُ(كف)", "LHLL": "مُتَفْعِ لُ(شكل)",
+}
 FT_KHAFIF_END: FootSpec = {
     "HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ",
     "HHH": "فَالَاتُنْ(تشعيث)", "HH": "فَالُنْ", "HLH": "فَاعِلُنْ", "LLH": "فَعِلُنْ",
-    "HLS": "فَاعِلَاتْ", "LLS": "فَعِلَاتْ",
 }
+
+# Rare/heavy classical Khalil zihafat allowed in classical verifier mode (allow_rare_zihafat=True)
+# and excluded in strict generation mode (allow_rare_zihafat=False).
+RARE_ZIHAF_MARKERS: Tuple[str, ...] = ("(شكل)", "(كف)", "(خبل)", "(وقص)", "(خزل)")
 
 FT_SARI_END: FootSpec = {
     "HLH": "فَاعِلُنْ", "HLS": "فَاعِلَانْ", "HH": "فَعْلُنْ",
@@ -465,8 +481,9 @@ class KhalilVariantRule:
     """Classical Khalil (Arud, Darb) rules and canonical darb classes for one meter variant."""
 
     name: str                                    # "tam" | "majzu"
-    arud_to_darbs: Dict[str, FrozenSet[str]]     # non-tasri' valid arud_pat -> allowed darb_pats
+    arud_to_darbs: Dict[str, FrozenSet[str]]     # strict non-tasri' valid arud_pat -> allowed darb_pats
     darb_classes: Dict[str, str]                 # darb_pat -> canonical darb class (for poem unity)
+    classical_extra_arud_to_darbs: Dict[str, FrozenSet[str]] = field(default_factory=dict)
 
     @property
     def valid_aruds(self) -> FrozenSet[str]:
@@ -476,12 +493,22 @@ class KhalilVariantRule:
     def valid_darbs(self) -> FrozenSet[str]:
         return frozenset(self.darb_classes.keys())
 
-    def pair_ok(self, arud_pat: str, darb_pat: str, is_tasri: bool = False) -> bool:
+    def pair_ok(
+        self,
+        arud_pat: str,
+        darb_pat: str,
+        is_tasri: bool = False,
+        allow_rare: bool = False,
+    ) -> bool:
         if darb_pat not in self.darb_classes:
             return False
         allowed_darbs = self.arud_to_darbs.get(arud_pat)
         if allowed_darbs is not None and darb_pat in allowed_darbs:
             return True
+        if allow_rare:
+            extra_darbs = self.classical_extra_arud_to_darbs.get(arud_pat)
+            if extra_darbs is not None and darb_pat in extra_darbs:
+                return True
         if is_tasri and arud_pat in self.darb_classes:
             # Under Tasri', the arud may adopt the darb's canonical class (usually identical pattern)
             return self.darb_classes[arud_pat] == self.darb_classes[darb_pat]
@@ -499,9 +526,9 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
         KhalilVariantRule(
             name="tam",
             # Tawil has ONE mandatory maqbud arud (مَفَاعِلُنْ = LHLH) outside tasri',
-            # pairing with 3 classical darbs: sahih (LHHH), maqbud (LHLH), mahdhuf (LHH), plus maqsur (LHS).
-            arud_to_darbs={"LHLH": _p(("LHHH", "LHLH", "LHH", "LHS"))},
-            darb_classes={"LHHH": "sahih", "LHLH": "maqbud", "LHH": "mahdhuf", "LHS": "maqsur"},
+            # pairing with the 3 classical darbs: sahih (LHHH), maqbud (LHLH), mahdhuf (LHH).
+            arud_to_darbs={"LHLH": _p(("LHHH", "LHLH", "LHH"))},
+            darb_classes={"LHHH": "sahih", "LHLH": "maqbud", "LHH": "mahdhuf"},
         ),
     ],
     "madid": [
@@ -525,9 +552,9 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
         KhalilVariantRule(
             name="tam",
             # Basit tam has ONE mandatory makhbun arud (فَعِلُنْ = LLH) outside tasri',
-            # pairing with makhbun (LLH) or maqtu (HH / HS).
-            arud_to_darbs={"LLH": _p(("LLH", "HH", "HS"))},
-            darb_classes={"LLH": "makhbun", "HH": "maqtu", "HS": "maqtu_mudhayyal", "HLH": "sahih_tasri"},
+            # pairing with the 2 classical darbs: makhbun (LLH) or maqtu (HH).
+            arud_to_darbs={"LLH": _p(("LLH", "HH"))},
+            darb_classes={"LLH": "makhbun", "HH": "maqtu", "HLH": "sahih_tasri"},
         ),
         KhalilVariantRule(
             name="majzu",
@@ -547,8 +574,9 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
     "wafir": [
         KhalilVariantRule(
             name="tam",
-            arud_to_darbs={"LHH": _p(("LHH", "LHS"))},
-            darb_classes={"LHH": "maqtuf", "LHS": "maqtuf_mudhayyal"},
+            # Wafir tam has ONE classical darb: maqtuf (فَعُولُنْ = LHH).
+            arud_to_darbs={"LHH": _p(("LHH",))},
+            darb_classes={"LHH": "maqtuf"},
         ),
         KhalilVariantRule(
             name="majzu",
@@ -680,9 +708,12 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
     "khafif": [
         KhalilVariantRule(
             name="tam",
+            # Strict mode locks sahih arud -> sahih darb and mahdhuf arud -> mahdhuf darb.
+            # Classical mode (allow_rare_zihafat=True) also permits Khalil's 1st-arud 2nd-darb
+            # (sahih arud فَاعِلَاتُنْ + mahdhuf darb فَاعِلُنْ).
             arud_to_darbs={
-                "HLHH": _p(("HLHH", "LLHH", "HHH", "HLH", "LLH", "HLS", "LLS")),
-                "LLHH": _p(("HLHH", "LLHH", "HHH", "HLH", "LLH", "HLS", "LLS")),
+                "HLHH": _p(("HLHH", "LLHH", "HHH")),
+                "LLHH": _p(("HLHH", "LLHH", "HHH")),
                 "HHH": _p(("HLHH", "LLHH", "HHH")),
                 "HLH": _p(("HLH", "LLH")),
                 "LLH": _p(("HLH", "LLH")),
@@ -690,7 +721,10 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
             darb_classes={
                 "HLHH": "sahih", "LLHH": "sahih", "HHH": "sahih",
                 "HLH": "mahdhuf", "LLH": "mahdhuf",
-                "HLS": "maqsur", "LLS": "maqsur",
+            },
+            classical_extra_arud_to_darbs={
+                "HLHH": _p(("HLH", "LLH")),
+                "LLHH": _p(("HLH", "LLH")),
             },
         ),
         KhalilVariantRule(
@@ -729,13 +763,15 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
     "mutaqarib": [
         KhalilVariantRule(
             name="tam",
+            # Classical Khalil rule: mahdhuf arud (فَعُو = LH) pairs ONLY with mahdhuf (LH) or abtar (H),
+            # never with sahih (LHH) or maqsur (LS).
             arud_to_darbs={
-                "LHH": _p(("LHH", "LS", "LH", "H", "LHS")),
-                "LHL": _p(("LHH", "LS", "LH", "H", "LHS")),
-                "LH": _p(("LHH", "LS", "LH", "H")),
+                "LHH": _p(("LHH", "LS", "LH", "H")),
+                "LHL": _p(("LHH", "LS", "LH", "H")),
+                "LH": _p(("LH", "H")),
             },
             darb_classes={
-                "LHH": "sahih", "LS": "maqsur", "LH": "mahdhuf", "H": "abtar", "LHS": "mudhayyal",
+                "LHH": "sahih", "LS": "maqsur", "LH": "mahdhuf", "H": "abtar",
             },
         ),
         KhalilVariantRule(
@@ -822,6 +858,7 @@ TAFILA_ZIHAF_DEFAULT: Dict[str, str] = {
     "مُتَفْعِلُنْ": "خبن",
     "مُسْتَعِلُنْ": "طي",
     "مُتَعِلُنْ": "خبل",
+    "مُتَعِلُنْ(خبل)": "خبل (زحاف نادر)",
     "مُسْتَفْعِلْ": "قطع",
     "مُتَفْعِلْ": "خبن وقطع",
     "مُسْتَفْعِلَانْ": "تذييل",
@@ -832,6 +869,8 @@ TAFILA_ZIHAF_DEFAULT: Dict[str, str] = {
     "فَعْلَانْ": "قطع وتذييل",
     "مُتَفَاعِلُنْ": "سالمة",
     "مُتْفَاعِلُنْ": "إضمار",
+    "مُفَاعِلُنْ(وقص)": "وقص (زحاف نادر)",
+    "مُتْفَعِلُنْ(خزل)": "خزل (زحاف نادر)",
     "مُتَفَاعِلْ": "قطع",
     "مُتْفَاعِلْ": "إضمار وقطع",
     "مُتَفَا": "حذذ",
@@ -843,6 +882,7 @@ TAFILA_ZIHAF_DEFAULT: Dict[str, str] = {
     "فَاعِلَاتُنْ": "سالمة",
     "فَعِلَاتُنْ": "خبن",
     "فَاعِلَاتُ": "كف",
+    "فَعِلَاتُ(شكل)": "شكل (زحاف نادر)",
     "فَاعِلَاتْ": "قصر",
     "فَعِلَاتْ": "خبن وقصر",
     "فَاعِلَاتَانْ": "تسبيغ",
@@ -851,13 +891,15 @@ TAFILA_ZIHAF_DEFAULT: Dict[str, str] = {
     "فَعِلَانْ": "خبن وقصر",
     "مُسْتَفْعِ لُنْ": "سالمة",
     "مُتَفْعِ لُنْ": "خبن",
+    "مُسْتَفْعِ لُ(كف)": "كف (زحاف نادر)",
+    "مُتَفْعِ لُ(شكل)": "شكل (زحاف نادر)",
     "مُسْتَعِ لُنْ": "طي",
     "فَالَاتُنْ(تشعيث)": "تشعيث",
     "فَالُنْ": "حذف وتشعيث",
     "مَفْعُولَاتُ": "سالمة",
     "مَفْعُلَاتُ": "طي",
     "مَعُولَاتُ": "خبن",
-    "مَعُلَاتُ(خبل)": "خبل",
+    "مَعُلَاتُ(خبل)": "خبل (زحاف نادر)",
     "مُفْتَعِلُنْ": "طي",
     "فَاعِ لَاتُنْ": "سالمة",
     "فَاعِ لَاتُ": "كف",
@@ -1016,7 +1058,7 @@ class EvalArudVerifier:
     def __init__(self) -> None:
         self._grammar = METER_LATTICE_GRAMMAR
         self._rules = KHALIL_VARIANT_RULES
-        # Pre-expand exact target weight sets per meter (and per role) for fast DP distance computation
+        # Pre-expand exact target weight sets per meter (mainstream non-rare feet for fast DP distance & clean diagnostics)
         self._expanded_targets: Dict[str, List[str]] = {}
         self._expanded_arud_targets: Dict[str, List[str]] = {}
         for m, (_, variants) in self._grammar.items():
@@ -1024,13 +1066,17 @@ class EvalArudVerifier:
             arud_targets: List[str] = []
             rules = self._rules.get(m, [])
             for v_idx, foot_list in enumerate(variants):
-                for combo in itertools.product(*(f.keys() for f in foot_list)):
+                clean_feet = [
+                    {p: n for p, n in f.items() if not any(mk in n for mk in RARE_ZIHAF_MARKERS)} or f
+                    for f in foot_list
+                ]
+                for combo in itertools.product(*(f.keys() for f in clean_feet)):
                     targets.append("".join(combo))
                 if v_idx < len(rules):
                     valid_aruds = rules[v_idx].valid_aruds
-                    arud_spec = {p: n for p, n in foot_list[-1].items() if p in valid_aruds}
+                    arud_spec = {p: n for p, n in clean_feet[-1].items() if p in valid_aruds}
                     if arud_spec:
-                        for combo in itertools.product(*(f.keys() for f in foot_list[:-1]), arud_spec.keys()):
+                        for combo in itertools.product(*(f.keys() for f in clean_feet[:-1]), arud_spec.keys()):
                             arud_targets.append("".join(combo))
             self._expanded_targets[m] = targets
             self._expanded_arud_targets[m] = arud_targets or targets
@@ -1416,12 +1462,14 @@ class EvalArudVerifier:
         variant: Optional[str] = None,
         strict_arud: bool = True,
         allow_kharm: bool = False,
+        allow_rare_zihafat: bool = False,
     ) -> bool:
         """Check whether a candidate sadr is a valid first hemistich for `meter`.
 
         With `strict_arud=True` (default), requires the final foot to be a valid Khalil arud
         for `meter` (or a valid darb if `allow_tasri=True` for an opening bayt), rejects corrupted
         diacritics and dangling `الْ/وَالْ` endings, and optionally locks `variant` ("tam" / "majzu").
+        By default (`allow_rare_zihafat=False`), excludes rare/heavy zihafat for clean generation.
         """
         if meter not in self._grammar or not sadr or not sadr.strip():
             return False
@@ -1435,6 +1483,10 @@ class EvalArudVerifier:
         for sw in weights_list:
             for v_idx, names, pats in self._parse_all_variant_matches(sw, meter):
                 if strict_arud and not allow_kharm and names and "ثلم" in names[0]:
+                    continue
+                if strict_arud and not allow_rare_zihafat and any(
+                    any(m in nm for m in RARE_ZIHAF_MARKERS) for nm in names
+                ):
                     continue
                 rule = rules[v_idx] if v_idx < len(rules) else None
                 if variant is not None and rule is not None and rule.name != variant:
@@ -1806,12 +1858,16 @@ class EvalArudVerifier:
         best_feet: List[Tuple[str, str]] = []
         for v_idx, foot_specs in enumerate(variants):
             rule = rules[v_idx] if v_idx < len(rules) else None
-            last_spec = foot_specs[-1]
+            clean_specs = [
+                {p: n for p, n in f.items() if not any(mk in n for mk in RARE_ZIHAF_MARKERS)} or f
+                for f in foot_specs
+            ]
+            last_spec = clean_specs[-1]
             if role == "arud" and rule is not None:
                 filtered = {p: n for p, n in last_spec.items() if p in rule.valid_aruds}
                 if filtered:
                     last_spec = filtered
-            specs = list(foot_specs[:-1]) + [last_spec]
+            specs = list(clean_specs[:-1]) + [last_spec]
             for combo in itertools.product(*(s.items() for s in specs)):
                 tgt = "".join(p for p, _ in combo)
                 if abs(len(tgt) - len(weight_str)) >= best_dist:
@@ -1841,6 +1897,10 @@ class EvalArudVerifier:
             return f"زيادة في نهاية {label_ar}: مقاطع زائدة ({extra}) [فرق {best_dist} مقطع]"
         return f"خلل وزني في {label_ar} [فرق {best_dist} مقطع]"
 
+    @staticmethod
+    def _has_rare_zihaf(names: Sequence[str]) -> bool:
+        return any(any(m in nm for m in RARE_ZIHAF_MARKERS) for nm in names)
+
     def _match_hemistich_pair(
         self,
         meter: str,
@@ -1851,10 +1911,12 @@ class EvalArudVerifier:
         allow_tasri: bool,
         strict_arud: bool,
         allow_kharm: bool = False,
+        allow_rare_zihafat: bool = True,
     ) -> Optional[Tuple[List[str], List[str], str, str, str, str, bool]]:
         """
         Match (sadr_weights, ajuz_weights) against `meter`.
         Returns (sadr_tafail, ajuz_tafail, sw_used, aw_used, variant_name, darb_class, used_tasri).
+        Prefers mainstream (non-rare-zihaf) parses before falling back to rare classical zihafat.
         """
         rules = self._rules.get(meter, [])
         s_parsed: List[Tuple[str, int, List[str], List[str]]] = []
@@ -1879,45 +1941,56 @@ class EvalArudVerifier:
             d_cls = rule.darb_classes.get(a_pats[-1], a_pats[-1]) if rule else a_pats[-1]
             return s_names, a_names, sw, aw, v_name, d_cls, False
 
-        # Pass 1: prefer standard non-tasri' Khalil (arud, darb) pair within the SAME variant
-        for sw, sv, s_names, s_pats in s_parsed:
-            if sv >= len(rules):
-                continue
-            if not allow_kharm and s_names and "ثلم" in s_names[0]:
-                continue
-            rule = rules[sv]
-            arud_pat = s_pats[-1]
-            for aw, av, a_names, a_pats in a_parsed:
-                if av != sv:
-                    continue
-                # Classical Khalil rule: kharm/thalm (فَعْلُنْ(ثلم)) is NEVER permitted at start of ajuz.
-                if a_names and "ثلم" in a_names[0]:
-                    continue
-                darb_pat = a_pats[-1]
-                if rule.pair_ok(arud_pat, darb_pat, is_tasri=False):
-                    used_tasri = qafiya_matches and (arud_pat == darb_pat)
-                    d_cls = rule.darb_classes[darb_pat]
-                    return s_names, a_names, sw, aw, rule.name, d_cls, used_tasri
-
-        # Pass 2: if sadr & ajuz rhyme (genuine Tasri') and allow_tasri is enabled,
-        # permit the arud to adopt the darb's canonical pattern within the SAME variant.
-        if allow_tasri and qafiya_matches:
+        # Prefer mainstream parses first; try rare classical zihafat only when allow_rare_zihafat=True
+        tiers = (False, True) if allow_rare_zihafat else (False,)
+        for use_rare in tiers:
+            # Pass 1: standard non-tasri' Khalil (arud, darb) pair within the SAME variant
             for sw, sv, s_names, s_pats in s_parsed:
                 if sv >= len(rules):
                     continue
                 if not allow_kharm and s_names and "ثلم" in s_names[0]:
+                    continue
+                if not use_rare and self._has_rare_zihaf(s_names):
                     continue
                 rule = rules[sv]
                 arud_pat = s_pats[-1]
                 for aw, av, a_names, a_pats in a_parsed:
                     if av != sv:
                         continue
+                    # Classical Khalil rule: kharm/thalm (فَعْلُنْ(ثلم)) is NEVER permitted at start of ajuz.
                     if a_names and "ثلم" in a_names[0]:
                         continue
+                    if not use_rare and self._has_rare_zihaf(a_names):
+                        continue
                     darb_pat = a_pats[-1]
-                    if rule.pair_ok(arud_pat, darb_pat, is_tasri=True):
+                    if rule.pair_ok(arud_pat, darb_pat, is_tasri=False, allow_rare=use_rare):
+                        used_tasri = qafiya_matches and (arud_pat == darb_pat)
                         d_cls = rule.darb_classes[darb_pat]
-                        return s_names, a_names, sw, aw, rule.name, d_cls, True
+                        return s_names, a_names, sw, aw, rule.name, d_cls, used_tasri
+
+            # Pass 2: if sadr & ajuz rhyme (genuine Tasri') and allow_tasri is enabled,
+            # permit the arud to adopt the darb's canonical pattern within the SAME variant.
+            if allow_tasri and qafiya_matches:
+                for sw, sv, s_names, s_pats in s_parsed:
+                    if sv >= len(rules):
+                        continue
+                    if not allow_kharm and s_names and "ثلم" in s_names[0]:
+                        continue
+                    if not use_rare and self._has_rare_zihaf(s_names):
+                        continue
+                    rule = rules[sv]
+                    arud_pat = s_pats[-1]
+                    for aw, av, a_names, a_pats in a_parsed:
+                        if av != sv:
+                            continue
+                        if a_names and "ثلم" in a_names[0]:
+                            continue
+                        if not use_rare and self._has_rare_zihaf(a_names):
+                            continue
+                        darb_pat = a_pats[-1]
+                        if rule.pair_ok(arud_pat, darb_pat, is_tasri=True, allow_rare=use_rare):
+                            d_cls = rule.darb_classes[darb_pat]
+                            return s_names, a_names, sw, aw, rule.name, d_cls, True
 
         return None
 
@@ -1930,6 +2003,7 @@ class EvalArudVerifier:
         strict_arud: bool = True,
         allow_tasri: bool = True,
         allow_kharm: bool = False,
+        allow_rare_zihafat: bool = True,
     ) -> EvalVerifyResult:
         """Independently evaluate a vocalized Arabic bayt via Khalil Syllable-DP Taf'ila Lattice.
 
@@ -1944,6 +2018,9 @@ class EvalArudVerifier:
                 (default True; `evaluate_poem` sets False for bayts 2..N).
             allow_kharm: Allow archaic opening kharm/thalm (فَعْلُنْ at start of Tawil/Mutaqarib,
                 default False).
+            allow_rare_zihafat: Allow rare/heavy classical Khalil zihafat (الشكل، كف مستفعِ لُ،
+                الخبل في البسيط، الوقص والخزل في الكامل، وضرب الخفيف المحذوف مع العروض الصحيحة).
+                Defaults to True for classical verification; generators set False for strict quality.
         """
         notes: List[str] = []
         is_tadwir = sadr.rstrip().endswith(TATWEEL_CH) or ajuz.lstrip().startswith(TATWEEL_CH)
@@ -1982,6 +2059,7 @@ class EvalArudVerifier:
                     allow_tasri=allow_tasri,
                     strict_arud=strict_arud,
                     allow_kharm=allow_kharm,
+                    allow_rare_zihafat=allow_rare_zihafat,
                 )
                 if hit is not None:
                     matched_map[m] = hit
@@ -2005,6 +2083,7 @@ class EvalArudVerifier:
                                 allow_tasri=False,
                                 strict_arud=strict_arud,
                                 allow_kharm=allow_kharm,
+                                allow_rare_zihafat=allow_rare_zihafat,
                             )
                             if hit is not None:
                                 matched_map[m] = hit
@@ -2171,6 +2250,7 @@ class EvalArudVerifier:
         *,
         strict_arud: bool = True,
         allow_internal_tasri: bool = False,
+        allow_rare_zihafat: bool = True,
     ) -> PoemVerifyResult:
         """Verify an entire multi-bayt poem under Khalil's poem-level constraints.
 
@@ -2201,6 +2281,7 @@ class EvalArudVerifier:
             target_meter=target_meter,
             strict_arud=strict_arud,
             allow_tasri=True,
+            allow_rare_zihafat=allow_rare_zihafat,
         )
         bayt_results.append(first_res)
 
@@ -2239,6 +2320,7 @@ class EvalArudVerifier:
                 target_meter=poem_meter,
                 strict_arud=strict_arud,
                 allow_tasri=allow_internal_tasri,
+                allow_rare_zihafat=allow_rare_zihafat,
             )
             bayt_results.append(res)
 

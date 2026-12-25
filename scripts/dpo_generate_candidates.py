@@ -337,7 +337,7 @@ def main() -> int:
                             continue
 
                         ev = verifier.evaluate_bayt(
-                            sadr, ajuz, target_meter=meter, strict_arud=True, allow_tasri=True
+                            sadr, ajuz, target_meter=meter, strict_arud=True, allow_tasri=True, allow_rare_zihafat=False
                         )
                         if ev.valid and ev.detected_meter == meter and ev.rawi == rawi:
                             fl = fluency.audit_bayt(sadr, ajuz)

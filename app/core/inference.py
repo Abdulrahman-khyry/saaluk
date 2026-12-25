@@ -548,7 +548,7 @@ class ArabicChatEngine:
                         continue
                     r = self.verifier.evaluate_bayt(
                         sadr, ajuz, target_meter=cfg.meter,
-                        strict_arud=True, allow_tasri=allow_tasri,
+                        strict_arud=True, allow_tasri=allow_tasri, allow_rare_zihafat=False,
                     )
                     if not (r.valid and r.detected_meter == cfg.meter and r.rawi == cfg.rawi):
                         continue
@@ -933,7 +933,7 @@ class ArabicChatEngine:
                         poem_ha_wasl = rhyme_ends_ha(ajuz, cfg.rawi)
                     if not has_first_bayt:
                         ev1 = self.verifier.evaluate_bayt(
-                            sadr, ajuz, target_meter=cfg.meter, strict_arud=True, allow_tasri=True
+                            sadr, ajuz, target_meter=cfg.meter, strict_arud=True, allow_tasri=True, allow_rare_zihafat=False
                         )
                         poem_haraka = ev1.rawi_haraka
                         poem_variant = ev1.variant
