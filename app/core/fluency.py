@@ -79,8 +79,20 @@ DANGLING_AJUZ_ENDS: FrozenSet[str] = frozenset({
 
 # Soft-penalized hanging sadr endings (allowed in classical تضمين, avoided in generation)
 HANGING_SADR_ENDS: FrozenSet[str] = frozenset({
-    "الذي", "التي", "كأن", "لكن", "ولكن", "إذا", "اذا", "إن", "أن",
-    "من", "عن", "على", "إلى", "الى", "إلا", "الا", "بلا",
+    "الذي", "التي", "كأن", "لكن", "ولكن", "إذا", "اذا", "إن", "أن", "ان",
+    "في", "من", "عن", "على", "إلى", "الى", "إلا", "الا", "بلا",
+    "كما", "لم", "لن", "قد", "هل", "ولا", "فلا", "كل",
+})
+
+# Masculine nouns ending in ة exempt from `هَذَا/ذَلِكَ + الـ...ة` gender mismatch rule
+MASCULINE_TA_MARBUTA: FrozenSet[str] = frozenset({
+    "الخليفة", "العلامة", "الراوية", "النسابة", "الداهية", "الرحالة",
+    "الطغاة", "القضاة", "الولاة", "الرعاة", "الدعاة", "الحماة",
+    "الهداة", "الغزاة", "البغاة", "العتاة", "السعاة",
+})
+
+MASCULINE_DEMONSTRATIVES: FrozenSet[str] = frozenset({
+    "هذا", "ذلك", "وهذا", "فهذا", "وذلك", "فذلك",
 })
 
 STOPWORDS: FrozenSet[str] = frozenset({
@@ -404,6 +416,32 @@ class ArabicFluencyAuditor:
                 if err:
                     hard.append(err)
 
+            # 5b. Masculine demonstrative (هَذَا / ذَلِكَ) directly before definite feminine `الـ...ة`
+            if prev_skel in MASCULINE_DEMONSTRATIVES and _is_definite_al_word(g, 0):
+                if skel.endswith("ة") and len(skel) >= 5 and skel not in MASCULINE_TA_MARBUTA:
+                    hard.append(f"عدم تطابق التذكير والتأنيث ({prev_word} {raw_w})")
+
+            # 5c. Impossible unassimilated kasra reduplication at word end (فك الإدغام المكسور)
+            # Catches model-invented fake rhyme words like الْغَابِبِ / مَكَاسِسِ / جَاحِحِ / الْكِبْرِرْ
+            # while exempting valid 4-letter jussive/imperative verbs (أَحْبِبْ / يَضْلِلْ / احْلِلْ).
+            end_i = len(g)
+            while end_i > 2 and g[end_i - 1][0] in ("ا", "ى", "ي", "و", "ه") and not g[end_i - 1][1]:
+                end_i -= 1
+            if end_i >= 3:
+                c1, d1 = g[end_i - 2]
+                c2, d2 = g[end_i - 1]
+                if c1 == c2 and KASRA_CH in d1 and SHADDA_CH not in d1 and SHADDA_CH not in d2:
+                    # Check valid 4-letter jussive/imperative stem: [أ/ا/ي/ت/ن] + Cْ + Cِ + Cْ (with optional و/ف)
+                    start_v = 1 if (g[0][0] in ("و", "ف") and end_i == 5) else 0
+                    is_valid_jussive_fakk = (
+                        SUKUN_CH in d2
+                        and (end_i - start_v) == 4
+                        and g[start_v][0] in ("أ", "ا", "ي", "ت", "ن")
+                        and SUKUN_CH in g[start_v + 1][1]
+                    )
+                    if not is_valid_jussive_fakk:
+                        hard.append(f"فك إدغام مستحيل / كلمة قافية مصطنعة ({raw_w})")
+
             # 6. Indicative (`DAMMA`) sound present verb after jussive `لَمْ`
             # Exempt:
             #   - 3-letter Form I defective-waw jussives: يَـ[Cْ]ـ[Cُ] (لَمْ يَعْفُ، لَمْ يَدْعُ، لَمْ يَرْجُ)
@@ -482,7 +520,8 @@ class ArabicFluencyAuditor:
         # Compute clean 0..100 fluency score & generation rerank penalty
         raw_deduct = 30 * len(hard) + 12 * len(soft)
         score = max(0, min(100, 100 - raw_deduct))
-        penalty = round(1.5 * len(hard) + 0.35 * len(soft), 3)
+        hanging_sadr_extra = sum(0.85 for w in soft if w.startswith("نهاية صدر معلّقة"))
+        penalty = round(1.5 * len(hard) + 0.35 * len(soft) + hanging_sadr_extra, 3)
 
         return FluencyResult(
             ok=(len(hard) == 0),
