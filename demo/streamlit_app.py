@@ -11,12 +11,18 @@ Weights source:
 """
 from __future__ import annotations
 
+import datetime as _dt
 import gc
+import hashlib
+import hmac
 import html
+import json
 import os
 import sys
 import threading
 import time
+import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Generator, Optional
 
@@ -44,6 +50,153 @@ MAX_BASE_CHARS = 400
 MIN_BASE_TOKENS = 32
 MAX_BASE_TOKENS = 200
 MAX_HEMISTICH_CHARS = 150
+
+# ---- Usage telemetry (JSONL + optional async webhook + optional secret admin viewer) ----
+USAGE_LOG_DIR = Path(os.environ.get("SAALUK_LOG_DIR") or (Path(__file__).resolve().parent / "logs"))
+USAGE_LOG_FILE = USAGE_LOG_DIR / "usage_events.jsonl"
+_LOG_LOCK = threading.Lock()
+
+
+def _has_secrets_file() -> bool:
+    # Check file paths directly with Path.is_file() without touching st.secrets,
+    # because even getattr(st.secrets, ...) triggers Streamlit's red "No secrets found" UI banner!
+    candidates = [
+        Path.home() / ".streamlit" / "secrets.toml",
+        Path.cwd() / ".streamlit" / "secrets.toml",
+        Path(__file__).resolve().parent / ".streamlit" / "secrets.toml",
+        Path(__file__).resolve().parent.parent / ".streamlit" / "secrets.toml",
+        Path("/mount/src/saaluk/.streamlit/secrets.toml"),
+    ]
+    return any(p.is_file() for p in candidates)
+
+
+def _get_secret(key: str) -> str:
+    val = os.environ.get(key, "")
+    if val:
+        return val.strip()
+    if not _has_secrets_file():
+        return ""
+    try:
+        if key in st.secrets:
+            return str(st.secrets[key]).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _client_meta() -> Dict[str, str]:
+    """Extract non-sensitive request metadata (Cloudflare country, hashed IP, UA, host)."""
+    meta: Dict[str, str] = {"host": "", "country": "", "ip_hash": "", "ua": "", "referer": ""}
+    try:
+        hdrs = {k.lower(): v for k, v in dict(st.context.headers).items()}
+        meta["host"] = hdrs.get("host", "")
+        meta["country"] = hdrs.get("cf-ipcountry", "") or hdrs.get("x-country-code", "")
+        meta["ua"] = hdrs.get("user-agent", "")[:180]
+        meta["referer"] = hdrs.get("referer", "")[:200]
+        raw_ip = (
+            hdrs.get("cf-connecting-ip")
+            or (hdrs.get("x-forwarded-for", "").split(",")[0].strip())
+            or hdrs.get("x-real-ip", "")
+        )
+        if raw_ip:
+            salt = _get_secret("SAALUK_IP_SALT") or "saaluk-v25-telemetry"
+            meta["ip_hash"] = hashlib.sha256(f"{salt}:{raw_ip}".encode("utf-8")).hexdigest()[:12]
+    except Exception:
+        pass
+    return meta
+
+
+def _get_session_id() -> str:
+    if "_saaluk_sid" not in st.session_state:
+        st.session_state["_saaluk_sid"] = uuid.uuid4().hex[:10]
+    return str(st.session_state["_saaluk_sid"])
+
+
+def _send_webhook_async(url: str, record: Dict[str, Any]) -> None:
+    def _post() -> None:
+        try:
+            if "discord.com/api/webhooks/" in url:
+                ev = record.get("event", "?")
+                country = record.get("country") or "??"
+                host = record.get("host") or "?"
+                summary = json.dumps(record.get("data", {}), ensure_ascii=False)[:1400]
+                payload = {"content": f"**[{ev}]** `{host}` | `{country}` | sid=`{record.get('sid')}`\n```json\n{summary}\n```"}
+            else:
+                payload = record
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json", "User-Agent": "saaluk-demo-logger/1.0"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3):
+                pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_post, daemon=True).start()
+
+
+def log_usage(event: str, **data: Any) -> None:
+    """Thread-safe, zero-crash JSONL event logger (+ optional webhook)."""
+    try:
+        now_utc = _dt.datetime.now(_dt.timezone.utc)
+        record: Dict[str, Any] = {
+            "ts_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "ts_local": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "sid": _get_session_id(),
+            "event": event,
+            **_client_meta(),
+            "data": data,
+        }
+        line = json.dumps(record, ensure_ascii=False) + "\n"
+        with _LOG_LOCK:
+            USAGE_LOG_DIR.mkdir(parents=True, exist_ok=True)
+            with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
+                f.write(line)
+        webhook = _get_secret("SAALUK_LOG_WEBHOOK")
+        if webhook and event != "visit":
+            _send_webhook_async(webhook, record)
+    except Exception:
+        pass
+
+
+def _maybe_render_admin_panel() -> None:
+    """Hidden admin log viewer enabled only when SAALUK_ADMIN_KEY is configured and matched via ?admin=..."""
+    admin_key = _get_secret("SAALUK_ADMIN_KEY")
+    if not admin_key:
+        return
+    try:
+        provided = str(st.query_params.get("admin", ""))
+    except Exception:
+        return
+    if not provided or not hmac.compare_digest(provided, admin_key):
+        return
+    with st.expander("🔐 Admin: Usage Telemetry Logs", expanded=True):
+        if not USAGE_LOG_FILE.is_file():
+            st.info("No usage events logged yet.")
+            return
+        raw = USAGE_LOG_FILE.read_text(encoding="utf-8", errors="replace")
+        lines = [l for l in raw.splitlines() if l.strip()]
+        st.caption(f"Total logged events: **{len(lines)}** · File: `{USAGE_LOG_FILE.name}`")
+        st.download_button("Download usage_events.jsonl", raw, file_name="usage_events.jsonl", mime="application/json")
+        rows = []
+        for l in reversed(lines[-100:]):
+            try:
+                r = json.loads(l)
+                rows.append({
+                    "time": r.get("ts_local"),
+                    "event": r.get("event"),
+                    "country": r.get("country") or "-",
+                    "host": r.get("host") or "-",
+                    "sid": r.get("sid"),
+                    "ip_hash": r.get("ip_hash") or "-",
+                    "details": json.dumps(r.get("data", {}), ensure_ascii=False)[:240],
+                })
+            except Exception:
+                pass
+        if rows:
+            st.dataframe(rows, use_container_width=True)
 
 # Generation meters (10, supported by the poetry protocol)
 GEN_METER_LABEL = {m: f"{m.capitalize()} ({METER_LATTICE_GRAMMAR[m][0]})" for m in METERS}
@@ -198,6 +351,13 @@ def render_model_caption() -> None:
 
 render_model_caption()
 
+# Log a single visit event once per browser session
+if not st.session_state.get("_visit_logged"):
+    st.session_state["_visit_logged"] = True
+    log_usage("visit")
+
+_maybe_render_admin_panel()
+
 tab_poetry, tab_chat, tab_base, tab_verify, tab_about = st.tabs(
     ["✒️ Poetry", "💬 Chat", "✍️ Base completion", "🔍 Prosody verifier", "ℹ️ Limitations"])
 
@@ -219,6 +379,18 @@ with tab_poetry:
                                                   temperature=temp, seed=seed or None),
                                      lambda t: box.markdown(poem_html(t), unsafe_allow_html=True))
         render_model_caption()
+        log_usage(
+            "poetry",
+            meter=meter,
+            rawi=rawi,
+            requested_bayts=bayts,
+            generated_bayts=final.get("bayts", 0) if final else 0,
+            temperature=temp,
+            seed=seed or None,
+            elapsed_s=final.get("elapsed_s") if final else None,
+            success=bool(text),
+            output=text,
+        )
         if final:
             st.success(f"{final.get('bayts')} verse(s) · {GEN_METER_LABEL.get(final.get('meter'), '')} · "
                        f"rhyme {final.get('rawi')}\u200e · {final.get('elapsed_s')} s")
@@ -242,11 +414,18 @@ with tab_chat:
         st.chat_message("user").markdown(rtl_html(prompt), unsafe_allow_html=True)
         with st.chat_message("assistant"):
             box = st.empty()
+            t0_chat = time.perf_counter()
             with st.spinner("Generating reply… first load takes longer; generation may take 20–60 s on CPU."):
                 text, _ = run_stream(prompt, make_cfg("chat", max_new_tokens=MAX_CHAT_TOKENS),
                                      lambda t: box.markdown(rtl_html(t + " ▌"), unsafe_allow_html=True))
             box.markdown(rtl_html(text), unsafe_allow_html=True)
         render_model_caption()
+        log_usage(
+            "chat",
+            prompt=prompt,
+            output=text,
+            elapsed_s=round(time.perf_counter() - t0_chat, 2),
+        )
         st.session_state.chat = (st.session_state.chat + [("assistant", text)])[-MAX_CHAT_HISTORY:]
 
 # ---------------- Base ----------------
@@ -257,11 +436,19 @@ with tab_base:
     if st.button("Continue text", type="primary") and base_prompt.strip():
         p = base_prompt.strip()[:MAX_BASE_CHARS]
         box = st.empty()
+        t0_base = time.perf_counter()
         with st.spinner("Generating… first load takes longer; generation may take 20–60 s on CPU."):
-            run_stream(p, make_cfg("base", max_new_tokens=n_tok),
+            base_out, _ = run_stream(p, make_cfg("base", max_new_tokens=n_tok),
                        lambda t: box.markdown(f"<div class='rtl'><b>{esc(p)}</b> {esc(t)}</div>",
                                               unsafe_allow_html=True))
         render_model_caption()
+        log_usage(
+            "base",
+            prompt=p,
+            max_new_tokens=n_tok,
+            output=base_out,
+            elapsed_s=round(time.perf_counter() - t0_base, 2),
+        )
 
 # ---------------- Verifier (no weights) ----------------
 with tab_verify:
@@ -278,6 +465,18 @@ with tab_verify:
                                          target_meter=None if target == "auto" else target)
         ms = (time.perf_counter() - t0) * 1000
         detected = VERIFY_LABEL.get(r.detected_meter, "none")
+        log_usage(
+            "verify",
+            sadr=sadr.strip()[:MAX_HEMISTICH_CHARS],
+            ajuz=ajuz.strip()[:MAX_HEMISTICH_CHARS],
+            target_meter=target,
+            valid=bool(r.valid),
+            detected_meter=r.detected_meter,
+            rawi=r.rawi,
+            rawi_haraka=r.rawi_haraka,
+            min_edit_distance=r.min_edit_distance,
+            elapsed_ms=round(ms, 2),
+        )
         (st.success if r.valid else st.error)(
             f"{'Valid' if r.valid else 'Not valid'} · detected meter: {detected} · {ms:.1f} ms")
         st.json({
@@ -302,4 +501,7 @@ with tab_about:
 - Runs on a single CPU machine: one model variant in memory, requests served one at a time.
 - Limits: {MAX_BAYTS} verses · chat {MAX_CHAT_CHARS} chars / {MAX_CHAT_TOKENS} tokens ·
   base {MAX_BASE_CHARS} chars / {MAX_BASE_TOKENS} tokens.
+- **Usage logging:** Prompts, verses, and outputs submitted in this demo may be logged
+  anonymously (without personal accounts) to evaluate quality and improve Sa'luk. Please avoid
+  entering personal or sensitive information.
 """)
