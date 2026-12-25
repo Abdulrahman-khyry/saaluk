@@ -126,25 +126,71 @@ def _parse_device(ua: str) -> str:
     return f"{os_name} · {br}"
 
 
+def _is_private_ip(ip: str) -> bool:
+    if not ip:
+        return True
+    s = ip.strip()
+    if s in ("127.0.0.1", "::1", "localhost"):
+        return True
+    if s.startswith(("10.", "192.168.", "169.254.", "fc", "fd", "fe80:")):
+        return True
+    if s.startswith("172."):
+        try:
+            second = int(s.split(".")[1])
+            if 16 <= second <= 31:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _pick_public_ip(hdrs: Dict[str, str]) -> str:
+    candidates = []
+    if hdrs.get("cf-connecting-ip"):
+        candidates.append(hdrs["cf-connecting-ip"].strip())
+    if hdrs.get("x-forwarded-for"):
+        candidates.extend([p.strip() for p in hdrs["x-forwarded-for"].split(",") if p.strip()])
+    if hdrs.get("x-real-ip"):
+        candidates.append(hdrs["x-real-ip"].strip())
+    for c in candidates:
+        if not _is_private_ip(c):
+            return c
+    return candidates[0] if candidates else ""
+
+
 def _lookup_geo(raw_ip: str, ip_hash: str, fallback_cc: str = "") -> Dict[str, str]:
-    """Cached background GeoIP lookup (never logs raw IP; 0ms impact on UI)."""
+    """Cached HTTPS background GeoIP lookup (never logs raw IP; 0ms impact on UI)."""
     if ip_hash:
         with _GEO_LOCK:
             if ip_hash in _GEO_CACHE:
                 return _GEO_CACHE[ip_hash]
     info = {"country_code": (fallback_cc or "").upper(), "country_name": "", "city": ""}
-    if raw_ip and raw_ip not in ("127.0.0.1", "::1") and not raw_ip.startswith(("10.", "192.168.", "172.16.")):
-        try:
-            url = f"http://ip-api.com/json/{raw_ip}?fields=status,countryCode,country,city"
-            req = urllib.request.Request(url, headers={"User-Agent": "saaluk-demo-logger/1.0"})
-            with urllib.request.urlopen(req, timeout=2.5) as resp:
-                j = json.loads(resp.read().decode("utf-8", errors="ignore"))
-                if j.get("status") == "success":
-                    info["country_code"] = (j.get("countryCode") or info["country_code"]).upper()
-                    info["country_name"] = j.get("country") or ""
-                    info["city"] = j.get("city") or ""
-        except Exception:
-            pass
+    if raw_ip and not _is_private_ip(raw_ip):
+        providers = [
+            f"https://get.geojs.io/v1/ip/geo/{raw_ip}.json",
+            f"https://ipwho.is/{raw_ip}",
+        ]
+        for url in providers:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "saaluk-demo-logger/1.2"})
+                with urllib.request.urlopen(req, timeout=3.0) as resp:
+                    j = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if "geojs.io" in url:
+                    cc = (j.get("country_code") or "").upper()
+                    if cc and cc != "NIL":
+                        info["country_code"] = cc
+                        info["country_name"] = j.get("country") or ""
+                        info["city"] = j.get("city") or ""
+                        break
+                elif j.get("success", True):
+                    cc = (j.get("country_code") or "").upper()
+                    if cc:
+                        info["country_code"] = cc
+                        info["country_name"] = j.get("country") or ""
+                        info["city"] = j.get("city") or ""
+                        break
+            except Exception:
+                continue
     if ip_hash and (info["country_code"] or info["city"]):
         with _GEO_LOCK:
             if len(_GEO_CACHE) < 2000:
@@ -159,15 +205,15 @@ def _client_meta() -> tuple[Dict[str, str], str]:
     try:
         hdrs = {k.lower(): v for k, v in dict(st.context.headers).items()}
         meta["host"] = hdrs.get("host", "")
-        meta["country"] = hdrs.get("cf-ipcountry", "") or hdrs.get("x-country-code", "")
+        meta["country"] = (
+            hdrs.get("cf-ipcountry", "")
+            or hdrs.get("x-country-code", "")
+            or hdrs.get("x-appengine-country", "")
+        )
         meta["ua"] = hdrs.get("user-agent", "")[:180]
         meta["device"] = _parse_device(meta["ua"])
         meta["referer"] = hdrs.get("referer", "")[:200]
-        raw_ip = (
-            hdrs.get("cf-connecting-ip")
-            or (hdrs.get("x-forwarded-for", "").split(",")[0].strip())
-            or hdrs.get("x-real-ip", "")
-        )
+        raw_ip = _pick_public_ip(hdrs)
         if raw_ip:
             salt = _get_secret("SAALUK_IP_SALT") or "saaluk-v25-telemetry"
             meta["ip_hash"] = hashlib.sha256(f"{salt}:{raw_ip}".encode("utf-8")).hexdigest()[:12]
