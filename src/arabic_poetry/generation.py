@@ -47,6 +47,7 @@ from typing import Callable, Iterable, Optional, Sequence
 import torch
 import torch.nn.functional as F
 
+from .fluency import ArabicFluencyAuditor
 from .lexicon import (
     Lexicon,
     norm_word,
@@ -299,6 +300,7 @@ class BranchedConfig:
     temperature: float = 0.85
     top_p: float = 0.95
     use_lexicon: bool = False        # optional external lexicon; none is bundled
+    enforce_nahw: bool = True        # hard Nahw/diacritic filter + surface fluency rerank penalty
 
 
 # Runtime preset of the local Sa'luk127M desktop app (core/inference.py):
@@ -443,6 +445,8 @@ def _branched_core(
 ) -> BranchedResult:
     t0 = time.time()
     result = BranchedResult(meter=meter, rawi=rawi, found=None)
+    fluency = ArabicFluencyAuditor() if config.enforce_nahw else None
+    fl_penalties: dict[str, float] = {}
     use_lexicon = config.use_lexicon and lexicon is not None
     if config.use_lexicon and lexicon is None:
         lexicon = Lexicon.load()
@@ -488,6 +492,8 @@ def _branched_core(
                     continue
                 if sadr_filter is not None and not sadr_filter(sadr):
                     continue
+                if fluency is not None and fluency.audit_hemistich(sadr, is_ajuz=False)[0]:
+                    continue
                 if sadr_valid(verifier, sadr, meter, allow_tasri=allow_tasri, variant=target_variant):
                     seen.add(sadr)
                     good.append(sadr)
@@ -529,18 +535,29 @@ def _branched_core(
                         continue
                     if enforce_ridf and check.ridf != target_ridf:
                         continue
+                    fl_pen = 0.0
+                    if fluency is not None:
+                        fl = fluency.audit_bayt(sadr, ajuz)
+                        if not fl.ok:
+                            continue
+                        fl_pen = fl.penalty
                     bayt = f"{sadr}  {ajuz}"
                     if bayt not in candidates:
                         candidates.append(bayt)
+                        fl_penalties[bayt] = fl_pen
                         if len(candidates) >= config.max_candidates:
                             break
 
-        # ---- Phase 3: rerank valid candidates by log-probability - repetition ----
+        # ---- Phase 3: rerank valid candidates by log-probability - repetition - fluency ----
         result.candidates = candidates
         if candidates:
             penalty = penalty_fn or rep_penalty_v3
             for bayt in candidates:
-                result.scores[bayt] = bayt_logprob(model, tokenizer, full_context, bayt) - penalty(bayt)
+                result.scores[bayt] = (
+                    bayt_logprob(model, tokenizer, full_context, bayt)
+                    - penalty(bayt)
+                    - fl_penalties.get(bayt, 0.0)
+                )
             result.found = max(candidates, key=lambda b: result.scores[b])
         result.good_sadrs = len(good)
     result.elapsed_sec = round(time.time() - t0, 3)

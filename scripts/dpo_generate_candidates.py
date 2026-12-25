@@ -32,6 +32,7 @@ APP_DIR = REPO_ROOT / "app"
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
+from core.fluency import ArabicFluencyAuditor  # noqa: E402
 from core.inference import DIAC, METERS, RAWIS, load_tokenizer  # noqa: E402
 from core.model import ArabicLLM, load_arabic_llm  # noqa: E402
 from core.verifier_eval import EvalArudVerifier  # noqa: E402
@@ -226,6 +227,7 @@ def main() -> int:
 
     model, info = load_arabic_llm(model_path, device=str(dev), dtype="auto")
     verifier = EvalArudVerifier()
+    fluency = ArabicFluencyAuditor()
     print(f"[TURBO] Ready ({info.total_params/1e6:.2f}M params on {info.device} {info.runtime_dtype})", flush=True)
 
     # Balanced plan across all 10 meters x 12 rawis = 120 unique pairs
@@ -295,6 +297,8 @@ def main() -> int:
                     sadr = txt.split("  ", 1)[0].split("\n", 1)[0].strip()
                     if sadr in seen_sadrs or not _words_ok(sadr):
                         continue
+                    if fluency.audit_hemistich(sadr, is_ajuz=False)[0]:
+                        continue
                     if verifier.is_valid_sadr(sadr, meter, allow_tasri=True, strict_arud=True):
                         seen_sadrs.add(sadr)
                         good_sadrs.append(sadr)
@@ -336,21 +340,33 @@ def main() -> int:
                             sadr, ajuz, target_meter=meter, strict_arud=True, allow_tasri=True
                         )
                         if ev.valid and ev.detected_meter == meter and ev.rawi == rawi:
-                            seen_bayts.add(bayt)
-                            verified_cands.append({
-                                "bayt": bayt,
-                                "sadr": sadr,
-                                "ajuz": ajuz,
-                                "variant": ev.variant,
-                                "arud": ev.arud_tafila,
-                                "darb": ev.darb_tafila,
-                                "darb_class": ev.darb_class,
-                                "tasri": ev.is_tasri,
-                                "haraka": ev.rawi_haraka,
-                                "ridf": ev.ridf,
-                            })
-                            if len(verified_cands) >= args.target_cands:
-                                break
+                            fl = fluency.audit_bayt(sadr, ajuz)
+                            if fl.ok:
+                                seen_bayts.add(bayt)
+                                verified_cands.append({
+                                    "bayt": bayt,
+                                    "sadr": sadr,
+                                    "ajuz": ajuz,
+                                    "variant": ev.variant,
+                                    "arud": ev.arud_tafila,
+                                    "darb": ev.darb_tafila,
+                                    "darb_class": ev.darb_class,
+                                    "tasri": ev.is_tasri,
+                                    "haraka": ev.rawi_haraka,
+                                    "ridf": ev.ridf,
+                                    "nahw_score": fl.score,
+                                    "nahw_warnings": fl.soft_warnings,
+                                })
+                                if len(verified_cands) >= args.target_cands:
+                                    break
+                            elif len(broken_cands) < 2:
+                                seen_broken.add(bayt)
+                                broken_cands.append({
+                                    "bayt": bayt,
+                                    "min_edit_distance": 0,
+                                    "notes": "nahw_or_diacritic_error",
+                                    "nahw_errors": fl.hard_errors,
+                                })
                         elif len(broken_cands) < 2 and ev.rawi == rawi and 1 <= ev.min_edit_distance <= 2:
                             seen_broken.add(bayt)
                             broken_cands.append({

@@ -34,6 +34,7 @@ import streamlit as st
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
 
+from core.fluency import ArabicFluencyAuditor, FluencyResult  # noqa: E402
 from core.inference import ArabicChatEngine, GenerationConfig, METERS, RAWIS, load_tokenizer  # noqa: E402
 from core.model import load_arabic_llm  # noqa: E402
 from core.verifier_eval import METER_LATTICE_GRAMMAR, EvalArudVerifier  # noqa: E402
@@ -553,6 +554,11 @@ def get_verifier() -> EvalArudVerifier:
     return EvalArudVerifier()
 
 
+@st.cache_resource
+def get_fluency() -> ArabicFluencyAuditor:
+    return ArabicFluencyAuditor()
+
+
 def make_cfg(mode: str, **kw: Any) -> GenerationConfig:
     cfg = GenerationConfig.from_dict({"mode": mode, **kw})
     cfg.bayts = max(1, min(MAX_BAYTS, cfg.bayts))
@@ -635,6 +641,40 @@ def _render_qafiya_card(q: Dict[str, Any], is_tasri: bool) -> str:
     return f"<div class='q-grid'>{cells}</div>"
 
 
+def _render_fluency_card(fr: FluencyResult) -> str:
+    if not fr.ok:
+        badge_cls = "fl-bad"
+        badge_txt = f"ملاحظات نحوية / تشكيلية ❌ ({fr.score}%)"
+    elif fr.soft_warnings:
+        badge_cls = "fl-warn"
+        badge_txt = f"سليم نحوياً مع تنبيهات أسلوبية ⚠️ ({fr.score}%)"
+    else:
+        badge_cls = "fl-ok"
+        badge_txt = f"سليم نحوياً وتشكيلُه منضبط ✅ ({fr.score}%)"
+
+    rows = []
+    for err in fr.hard_errors:
+        rows.append(f"<div class='fl-item fl-err'>❌ {esc(err)}</div>")
+    for warn in fr.soft_warnings:
+        rows.append(f"<div class='fl-item fl-w'>⚠️ {esc(warn)}</div>")
+    body = "".join(rows) if rows else "<div class='fl-item'>لا توجد أخطاء نحوية أو تشكيلية أو حشو زائد.</div>"
+    stats = (
+        f"<div class='fl-meta'>"
+        f"نسبة الكلمات الوظيفية: <b>{int(round(fr.stopword_ratio * 100))}%</b> · "
+        f"تنوع مفردات المحتوى: <b>{int(round(fr.unique_content_ratio * 100))}%</b>"
+        f"</div>"
+    )
+    return (
+        "<div class='arud-box'>"
+        "<div class='fl-top'>"
+        "<span class='arud-hdr' style='margin:0;'>فحص النحو والتشكيل وسلامة السبك</span>"
+        f"<span class='fl-badge {badge_cls}'>{esc(badge_txt)}</span>"
+        "</div>"
+        f"{body}{stats}"
+        "</div>"
+    )
+
+
 VERIFY_PRESETS: Dict[str, tuple[str, str, str]] = {
     "عنترة بن شداد — الكامل (الافتراضي)": (
         "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ",
@@ -665,6 +705,11 @@ VERIFY_PRESETS: Dict[str, tuple[str, str, str]] = {
         "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
         "وَعِنْدَ اللَّهِ لَيْسَ الْمَشَاعِرُ بِالْفَخْمَا",
         "tawil",
+    ),
+    "اختبار نحو وتشكيل: أخطاء إعراب وتنوين": (
+        "وَلَقَدْ مَضَيْتُ إِلَى الْجَمْعٍ بِقُوَّتِهِ",
+        "وَلَمْ أُبِيْحُ سِرَّ الْقَلْبِ فِي الْبَيْتُ",
+        "auto",
     ),
 }
 
@@ -704,6 +749,15 @@ st.markdown(
               border-radius: 999px; padding: .24rem .7rem; font-size: .84rem; font-weight: 600;}
     .gate-bad {background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.45);
                border-radius: 999px; padding: .24rem .7rem; font-size: .84rem; font-weight: 600;}
+    .fl-top {display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .45rem;}
+    .fl-badge {border-radius: 999px; padding: .2rem .68rem; font-size: .82rem; font-weight: 700;}
+    .fl-ok {background: rgba(34,197,94,.14); border: 1px solid rgba(34,197,94,.45);}
+    .fl-warn {background: rgba(234,179,8,.16); border: 1px solid rgba(234,179,8,.5);}
+    .fl-bad {background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.45);}
+    .fl-item {font-size: .92rem; line-height: 1.7; padding: .12rem 0;}
+    .fl-err {color: #ef4444; font-weight: 600;}
+    .fl-w {color: #eab308;}
+    .fl-meta {font-size: .8rem; opacity: .8; margin-top: .35rem;}
     </style>""",
     unsafe_allow_html=True,
 )
@@ -734,8 +788,8 @@ tab_poetry, tab_chat, tab_base, tab_verify, tab_about = st.tabs(
 
 # ---------------- Poetry ----------------
 with tab_poetry:
-    st.caption("Branched search + independent Khalil prosody verifier + reranking, "
-               "with strict arud/darb rules and poem filters (darb unity / iqwaa / sinad al-ridf / itaa / ha-wasl).")
+    st.caption("Branched search + independent Khalil prosody verifier + Classical Arabic Nahw & diacritic filter + reranking, "
+               "with strict arud/darb rules and poem filters (darb unity / iqwaa / sinad al-ridf / itaa / ha-wasl / Nahw).")
     c1, c2, c3 = st.columns(3)
     meter = c1.selectbox("Meter (البحر)", METERS, format_func=GEN_METER_LABEL.get)
     rawi = c2.selectbox("Rhyme letter (الروي)", RAWIS)
@@ -842,8 +896,8 @@ with tab_base:
 
 # ---------------- Verifier (no weights) ----------------
 with tab_verify:
-    st.caption("Independent Khalil arud verifier — all 16 meters, strict arud/darb rules, "
-               "zihafat/ilal analysis, full Qafiya anatomy, break diagnostics & poem-level darb unity.")
+    st.caption("Independent Khalil arud verifier + Classical Arabic Nahw & diacritic auditor — all 16 meters, strict arud/darb rules, "
+               "zihafat/ilal analysis, full Qafiya anatomy, Nahw & vocalization checks, and poem-level darb unity.")
     verify_mode = st.radio(
         "Verification mode",
         ["Single verse (بيت واحد)", "Full poem (قصيدة كاملة)"],
@@ -870,25 +924,30 @@ with tab_verify:
                 st.warning(f"Rate limit reached ({VERIFY_RATE_LIMIT} checks per minute). Please wait {wait_s} s.")
             else:
                 t0 = time.perf_counter()
+                sadr_clean = sadr.strip()[:MAX_HEMISTICH_CHARS]
+                ajuz_clean = ajuz.strip()[:MAX_HEMISTICH_CHARS]
                 r = get_verifier().evaluate_bayt(
-                    sadr.strip()[:MAX_HEMISTICH_CHARS],
-                    ajuz.strip()[:MAX_HEMISTICH_CHARS],
+                    sadr_clean,
+                    ajuz_clean,
                     target_meter=None if target == "auto" else target,
                 )
+                fr = get_fluency().audit_bayt(sadr_clean, ajuz_clean)
                 ms = (time.perf_counter() - t0) * 1000
                 detected = VERIFY_LABEL.get(r.detected_meter, "none")
                 closest_lbl = VERIFY_LABEL.get(r.closest_meter, "none")
                 var_ar = {"tam": "تام", "majzu": "مجزوء"}.get(r.variant or "", "")
                 log_usage(
                     "verify",
-                    sadr=sadr.strip()[:MAX_HEMISTICH_CHARS],
-                    ajuz=ajuz.strip()[:MAX_HEMISTICH_CHARS],
+                    sadr=sadr_clean,
+                    ajuz=ajuz_clean,
                     target_meter=target,
                     valid=bool(r.valid),
                     detected_meter=r.detected_meter,
                     rawi=r.rawi,
                     rawi_haraka=r.rawi_haraka,
                     min_edit_distance=r.min_edit_distance,
+                    nahw_ok=fr.ok,
+                    nahw_score=fr.score,
                     elapsed_ms=round(ms, 2),
                 )
                 if r.valid:
@@ -896,12 +955,12 @@ with tab_verify:
                     tasri_txt = " · تصريع ✓" if r.is_tasri else ""
                     st.success(
                         f"صحيح موزون ✅ · {detected} ({var_ar}){circle_txt}{tasri_txt} · "
-                        f"السلامة: {r.prosody_score}% · {ms:.1f} ms"
+                        f"العروض: {r.prosody_score}% · النحو والتشكيل: {fr.score}% · {ms:.1f} ms"
                     )
                 else:
                     st.error(
                         f"غير موزون ❌ · أقرب بحر: {closest_lbl} · "
-                        f"السلامة العروضية: {r.prosody_score}% · مسافة التعديل: {r.min_edit_distance} · {ms:.1f} ms"
+                        f"العروض: {r.prosody_score}% · النحو والتشكيل: {fr.score}% · مسافة التعديل: {r.min_edit_distance} · {ms:.1f} ms"
                     )
                     if r.diagnosis:
                         st.warning("\n".join(f"• {d}" for d in r.diagnosis))
@@ -915,7 +974,8 @@ with tab_verify:
                         "العجز (الشطر الثاني)", r.ajuz_tafail, r.ajuz_zihafat,
                         r.ajuz_arud_writing, r.ajuz_symbols, r.ajuz_weights, f"الضرب ({r.darb_class or ''})",
                     )
-                    + _render_qafiya_card(r.qafiya_info, r.is_tasri),
+                    + _render_qafiya_card(r.qafiya_info, r.is_tasri)
+                    + _render_fluency_card(fr),
                     unsafe_allow_html=True,
                 )
                 with st.expander("Raw JSON (للمطورين والباحثين)"):
@@ -943,6 +1003,15 @@ with tab_verify:
                         "min_edit_distance": r.min_edit_distance,
                         "diagnosis": r.diagnosis,
                         "notes": r.notes,
+                        "nahw_fluency": {
+                            "ok": fr.ok,
+                            "score": fr.score,
+                            "penalty": fr.penalty,
+                            "hard_errors": fr.hard_errors,
+                            "soft_warnings": fr.soft_warnings,
+                            "stopword_ratio": fr.stopword_ratio,
+                            "unique_content_ratio": fr.unique_content_ratio,
+                        },
                     })
     else:
         target = st.selectbox("Target meter", ["auto"] + VERIFY_METERS, key="verify_poem_target",
@@ -983,6 +1052,7 @@ with tab_verify:
                         parsed_bayts[:16],
                         target_meter=None if target == "auto" else target,
                     )
+                    pf = get_fluency().audit_poem(parsed_bayts[:16])
                     ms = (time.perf_counter() - t0) * 1000
                     detected = VERIFY_LABEL.get(pr.meter, "none")
                     log_usage(
@@ -995,13 +1065,16 @@ with tab_verify:
                         rawi=pr.rawi,
                         rawi_haraka=pr.rawi_haraka,
                         min_edit_distance=0 if pr.valid else 1,
+                        nahw_ok=pf.ok,
+                        nahw_score=pf.score,
                         elapsed_ms=round(ms, 2),
                         poem_bayts=pr.num_bayts,
                         poem_errors=pr.errors[:5],
                     )
-                    (st.success if pr.valid else st.error)(
-                        f"{'قصيدة سليمة عروضياً ✅' if pr.valid else 'القصيدة بها ملاحظات عروضية ❌'} · "
-                        f"{pr.valid_bayts}/{pr.num_bayts} أبيات صحيحة · {detected} · "
+                    (st.success if (pr.valid and pf.ok) else (st.warning if pr.valid else st.error))(
+                        f"{'قصيدة سليمة عروضياً ونحوياً ✅' if (pr.valid and pf.ok) else ('سليمة عروضياً مع ملاحظات نحوية ⚠️' if pr.valid else 'القصيدة بها ملاحظات عروضية ❌')} · "
+                        f"{pr.valid_bayts}/{pr.num_bayts} أبيات موزونة · "
+                        f"النحو والتشكيل: {pf.score}% ({pf.valid_bayts}/{pf.num_bayts}) · {detected} · "
                         f"الضرب: {pr.darb_tafila or '-'} ({pr.darb_class or '-'}) · {ms:.1f} ms"
                     )
                     gates = [
@@ -1013,17 +1086,20 @@ with tab_verify:
                         ("السلامة من سناد التأسيس", not pr.sinad_tasis_detected),
                         ("السلامة من الإيطاء", not pr.itaa_detected),
                         ("ثبات هاء الوصل", pr.ha_wasl_consistent),
+                        ("السلامة النحوية والتشكيل", pf.ok),
                     ]
                     gate_html = "<div class='gate-row'>" + "".join(
                         f"<span class='{'gate-ok' if ok else 'gate-bad'}'>{'✅' if ok else '❌'} {esc(lbl)}</span>"
                         for lbl, ok in gates
                     ) + "</div>"
                     st.markdown(gate_html, unsafe_allow_html=True)
-                    if pr.errors:
-                        st.warning("\n".join(f"• {e}" for e in pr.errors))
+                    all_poem_alerts = list(pr.errors) + list(pf.hard_errors)
+                    if all_poem_alerts:
+                        st.warning("\n".join(f"• {e}" for e in all_poem_alerts))
                     for i, br in enumerate(pr.bayt_results, start=1):
-                        icon = "✅" if br.valid else "❌"
-                        with st.expander(f"{icon} البيت {i}: {parsed_bayts[i-1][0]}  //  {parsed_bayts[i-1][1]}", expanded=not br.valid):
+                        bfr = pf.bayt_results[i - 1]
+                        icon = "✅" if (br.valid and bfr.ok) else ("⚠️" if br.valid else "❌")
+                        with st.expander(f"{icon} البيت {i}: {parsed_bayts[i-1][0]}  //  {parsed_bayts[i-1][1]}", expanded=(not br.valid or not bfr.ok)):
                             if br.diagnosis:
                                 st.warning("\n".join(f"• {d}" for d in br.diagnosis))
                             st.markdown(
@@ -1034,7 +1110,8 @@ with tab_verify:
                                 + _render_tafail_row(
                                     "العجز", br.ajuz_tafail, br.ajuz_zihafat,
                                     br.ajuz_arud_writing, br.ajuz_symbols, br.ajuz_weights, f"الضرب ({br.darb_class or ''})",
-                                ),
+                                )
+                                + _render_fluency_card(bfr),
                                 unsafe_allow_html=True,
                             )
                     with st.expander("Raw JSON (للمطورين والباحثين)"):
@@ -1047,6 +1124,14 @@ with tab_verify:
                             "darb_class": pr.darb_class,
                             "qafiya": pr.qafiya_info,
                             "errors": pr.errors,
+                            "nahw_fluency": {
+                                "ok": pf.ok,
+                                "score": pf.score,
+                                "valid_bayts": pf.valid_bayts,
+                                "num_bayts": pf.num_bayts,
+                                "hard_errors": pf.hard_errors,
+                                "soft_warnings": pf.soft_warnings,
+                            },
                         })
 
 # ---------------- About ----------------

@@ -28,10 +28,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies (no torch)
         run: pip install pytest "tokenizers>=0.19"
-      - name: Run verifier / tokenizer / benchmark / results tests
+      - name: Run verifier / fluency / tokenizer / benchmark / results tests
         run: >-
           python -m pytest -q
           tests/test_verifier.py
+          tests/test_fluency.py
           tests/test_tokenizer.py
           tests/test_lexicon.py
           tests/test_arudbench.py

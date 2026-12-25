@@ -26,6 +26,7 @@ import torch
 import torch.nn.functional as F
 from tokenizers import Tokenizer
 
+from .fluency import ArabicFluencyAuditor
 from .model import ArabicLLM, LoadedModelInfo, load_arabic_llm
 from .verifier_eval import EvalArudVerifier
 
@@ -245,6 +246,7 @@ class ArabicChatEngine:
         self.last_error: Optional[str] = None
         self.is_generating: bool = False
         self.verifier = EvalArudVerifier()
+        self.fluency = ArabicFluencyAuditor()
 
     @property
     def is_ready(self) -> bool:
@@ -522,12 +524,15 @@ class ArabicChatEngine:
                 sadr = txt.split("  ")[0].split("\n")[0].strip()
                 if sadr in seen or not self._words_ok(sadr):
                     continue
+                if self.fluency.audit_hemistich(sadr, is_ajuz=False)[0]:
+                    continue
                 if self._sadr_valid(sadr, cfg.meter, allow_tasri=allow_tasri, variant=poem_variant):
                     seen.add(sadr)
                     good.append(sadr)
                     if len(good) >= 4:
                         break
         cands: List[str] = []
+        cand_penalties: Dict[str, float] = {}
         for sadr in good:
             if len(cands) >= 6 or self._cancel_event.is_set():
                 break
@@ -569,15 +574,21 @@ class ArabicChatEngine:
                     ends_ha = rhyme_ends_ha(ajuz, cfg.rawi)
                     if poem_ha_wasl is not None and ends_ha != poem_ha_wasl:
                         continue
+                    # 6) Hard Nahw & diacritic integrity check + soft surface-fluency penalty.
+                    fl = self.fluency.audit_bayt(sadr, ajuz)
+                    if not fl.ok:
+                        continue
                     b = f"{sadr}  {ajuz}"
                     if b not in cands and b not in prev_bayts:
                         cands.append(b)
+                        cand_penalties[b] = fl.penalty
                     if len(cands) >= 6:
                         break
         if not cands:
             return None
         return max(cands, key=lambda b: self._bayt_logprob(context, b)
-                   - self._rep_penalty(b, prev_words))
+                   - self._rep_penalty(b, prev_words)
+                   - cand_penalties.get(b, 0.0))
 
     def _ensure_optional_model(self, kind: str) -> ArabicLLM:
         """Lazily load an optional checkpoint (base/chat) on the main model's device & dtype."""
@@ -953,7 +964,7 @@ class ArabicChatEngine:
                     "bayts": len(bayts),
                     "rhyme_haraka": poem_haraka,
                     "used_rhymes": len(used_rhymes),
-                    "filters": {"arud": True, "darb": True, "iqwaa": True, "sinad_ridf": True, "itaa": True},
+                    "filters": {"arud": True, "darb": True, "iqwaa": True, "sinad_ridf": True, "itaa": True, "nahw": True},
                 }
             finally:
                 self.is_generating = False

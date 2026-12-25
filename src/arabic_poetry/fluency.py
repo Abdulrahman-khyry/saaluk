@@ -1,0 +1,472 @@
+"""
+fluency.py — Classical Arabic Nahw (Syntax), Diacritic Integrity & Surface Fluency Auditor.
+
+Zero heavy dependencies (pure Python standard library). Designed to pair with
+`ArudVerifier` both at generation-time (hard filtering + rerank penalty) and
+in interactive verification UI.
+
+Focuses strictly on HIGH-PRECISION rules with near-zero false positives on
+classical Arabic poetry (respecting ممنوع من الصرف، الأسماء المبنية، المثنى
+وجمع المذكر السالم، الفعل المضعّف، التضمين، وألف الإطلاق):
+  1. Corrupted/impossible diacritics (vowel on bare ا/ى، sukun+ا، double sukun، shadda+sukun، conflicting vowels).
+  2. Definite article `الـ` + Tanwin on the same word (`الْجَمْعٍ` — ignores medial `ال` like `بَالِغًا`).
+  3. Definite `الـ`-noun case error after standalone preposition (`فِي الْبَيْتُ` / `مِنَ الْمَجْدَ` —
+     definite nouns are never ممنوع من الصرف!).
+  4. Definite attached-preposition (`بِالْـ` / `لِلْـ` / `كَالْـ`) case error (`بِالْمَجْدُ`).
+  5. Indicative (`DAMMA`) sound present verb after jussive `لَمْ` (`لَمْ يَكُونُ`).
+  6. Impossible Arabic orthography/morphology (mid-word `ة` or `ى`، `اأ`/`اإ`، consecutive prepositions،
+     dangling article/clitic at hemistich end، dangling preposition at verse end).
+  7. Immediate consecutive word repetition, content-word repetition, and stopword padding score.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, FrozenSet, List, Optional, Sequence, Tuple
+
+SHADDA_CH = "\u0651"
+SUKUN_CH = "\u0652"
+FATHA_CH = "\u064E"
+DAMMA_CH = "\u064F"
+KASRA_CH = "\u0650"
+TAN_F = "\u064B"
+TAN_D = "\u064C"
+TAN_K = "\u064D"
+DAGGER_CH = "\u0670"
+SILA_W_CH = "\u06E5"
+SILA_Y_CH = "\u06E6"
+TATWEEL_CH = "\u0640"
+
+PRIMARY_VOWELS = frozenset({FATHA_CH, DAMMA_CH, KASRA_CH, TAN_F, TAN_D, TAN_K, SUKUN_CH})
+DIACS = frozenset({
+    FATHA_CH, DAMMA_CH, KASRA_CH, SUKUN_CH, SHADDA_CH,
+    TAN_F, TAN_D, TAN_K, DAGGER_CH, SILA_W_CH, SILA_Y_CH,
+})
+LETTERS = frozenset("ءآأؤإئابةتثجحخدذرزسشصضطظعغفقكلمنهوىيٱ")
+NON_AR_RE = re.compile(r"[^\u0621-\u063A\u0641-\u064A\u0671\u064B-\u0652\u0670\u06E5\u06E6\s]")
+DIAC_STRIP_RE = re.compile(r"[\u064B-\u0652\u0670\u06E5\u06E6\u0640]")
+
+SUN_LETTERS: FrozenSet[str] = frozenset("تثدذرزسشصضطظلن")
+
+# Unambiguous standalone prepositions (bare skeleton)
+STANDALONE_PREPS: FrozenSet[str] = frozenset({"في", "من", "عن", "على", "إلى", "الى"})
+# Ambiguous forms excluded from prep check: مَنْ (who?) has fatha on mim!
+# So we verify actual vocalization of `من` (must be مِنْ/مِنَ, NEVER مَنْ!)
+
+# Definite relative pronouns & invariant words exempt from `الـ` genitive ending check
+DEFINITE_INVARIANT: FrozenSet[str] = frozenset({
+    "الذي", "التي", "الذين", "اللاتي", "اللائي", "اللواتي",
+    "اللذان", "اللتان", "اللذين", "اللتين", "الألى", "الأولى",
+    "الآن", "الان",
+})
+
+# Jussive particles (bare skeleton)
+JAZM_PARTICLES: FrozenSet[str] = frozenset({"لم", "ولم", "فلم", "ألم", "الم"})
+
+# Dangling articles/proclitics (never valid at end of a non-tadwir hemistich)
+DANGLING_ARTICLES: FrozenSet[str] = frozenset({
+    "ال", "وال", "فال", "بال", "كال", "لل", "ولل", "فلل",
+    "و", "ف", "ب", "ك", "ل",
+})
+
+# Function words that cannot terminate an entire bayt (ajuz end)
+DANGLING_AJUZ_ENDS: FrozenSet[str] = frozenset({
+    "في", "من", "عن", "على", "إلى", "الى", "إن", "أن", "ان",
+    "لم", "لن", "قد", "هل", "إذا", "اذا", "إلا", "الا", "كأن",
+    "لكن", "ولكن", "الذي", "التي", "ولا", "فلا", "وما",
+})
+
+# Soft-penalized hanging sadr endings (allowed in classical تضمين, avoided in generation)
+HANGING_SADR_ENDS: FrozenSet[str] = frozenset({
+    "الذي", "التي", "كأن", "لكن", "ولكن", "إذا", "اذا", "إن", "أن",
+    "من", "عن", "على", "إلى", "الى", "إلا", "الا", "بلا",
+})
+
+STOPWORDS: FrozenSet[str] = frozenset({
+    "في", "من", "عن", "على", "إلى", "الى", "ما", "لا", "لم", "لن", "قد",
+    "إن", "أن", "ان", "إذا", "اذا", "إذ", "اذ", "إلا", "الا", "أو", "او",
+    "ثم", "بل", "هل", "كم", "كل", "هذا", "هذه", "ذلك", "تلك", "هو", "هي",
+    "هم", "هن", "أنا", "أنت", "نحن", "الذي", "التي", "الذين", "كان", "ليس",
+    "وما", "ولا", "فما", "فلا", "وفي", "ومن", "وعلى", "بما", "لما", "كما",
+    "بها", "فيها", "منها", "عنها", "عليها", "إليها", "له", "لها", "لهم",
+    "به", "بهم", "فيه", "فيهم", "منه", "منهم", "عنه", "عليه", "عليهم", "إليه",
+})
+
+
+@dataclass
+class FluencyResult:
+    """Result of Classical Arabic Nahw, Diacritics & Surface Fluency audit."""
+
+    ok: bool                          # True if zero hard Nahw/diacritic/orthography errors
+    score: int                        # 0..100 overall surface fluency & Nahw score
+    penalty: float                    # Reranking penalty for branched generation (0.0 = spotless)
+    hard_errors: List[str] = field(default_factory=list)
+    soft_warnings: List[str] = field(default_factory=list)
+    stopword_ratio: float = 0.0
+    unique_content_ratio: float = 1.0
+
+
+@dataclass
+class PoemFluencyResult:
+    """Poem-level aggregate result from ArabicFluencyAuditor."""
+
+    ok: bool
+    score: int
+    valid_bayts: int
+    num_bayts: int
+    hard_errors: List[str] = field(default_factory=list)
+    soft_warnings: List[str] = field(default_factory=list)
+    bayt_results: List[FluencyResult] = field(default_factory=list)
+
+
+def _segment_graphemes(word: str) -> List[Tuple[str, List[str]]]:
+    """Decompose a word into (letter, ordered_list_of_diacritics)."""
+    out: List[Tuple[str, List[str]]] = []
+    for ch in word:
+        if ch in DIACS:
+            if out:
+                out[-1][1].append(ch)
+        elif ch in LETTERS:
+            out.append((ch, []))
+    return out
+
+
+def _is_definite_al_word(g: Sequence[Tuple[str, List[str]]], start: int = 0) -> bool:
+    """True if graphemes[start:] genuinely starts with the Arabic definite article الـ.
+
+    Requires explicit lunar `الْـ` (SUKUN on lam) or solar `ال + Cّ` (SHADDA on a sun letter),
+    or geminated `اللّـ` (like الليل/الذي), so words like `بَالِغًا` or `وَالِدًا` are NEVER matched.
+    """
+    n = len(g)
+    if start + 2 >= n:
+        return False
+    c0, d0 = g[start]
+    c1, d1 = g[start + 1]
+    c2, d2 = g[start + 2]
+    if c0 not in ("ا", "ٱ") or d0:
+        return False
+    if c1 != "ل":
+        return False
+    # Lunar definite article: الْـ
+    if SUKUN_CH in d1:
+        return True
+    # Solar definite article: ال + sun-letter with shadda (lam unvocalized)
+    if not d1 and c2 in SUN_LETTERS and SHADDA_CH in d2:
+        return True
+    # Double-lam definite article: اللَّـ / الَّـ
+    if SHADDA_CH in d1:
+        return True
+    return False
+
+
+def _is_attached_prep_definite(g: Sequence[Tuple[str, List[str]]]) -> Tuple[bool, int]:
+    """Detect definite noun with attached preposition: بِالْـ / كَالْـ / لِلْـ (or وَبِالْـ / فَبِالْـ).
+
+    Returns (is_prep_def, stem_start_index_of_definite_noun).
+    """
+    n = len(g)
+    if n < 4:
+        return False, 0
+    c0, d0 = g[0]
+    # Single attached prep: بِالْـ / كَالْـ
+    if c0 == "ب" and KASRA_CH in d0 and _is_definite_al_word(g, 1):
+        return True, 1
+    if c0 == "ك" and FATHA_CH in d0 and _is_definite_al_word(g, 1):
+        return True, 1
+    # Stacked conjunction + prep: وَبِالْـ / فَبِالْـ / وَكَالْـ / فَكَالْـ
+    if c0 in ("و", "ف") and FATHA_CH in d0 and n >= 5:
+        c1, d1 = g[1]
+        if c1 == "ب" and KASRA_CH in d1 and _is_definite_al_word(g, 2):
+            return True, 2
+        if c1 == "ك" and FATHA_CH in d1 and _is_definite_al_word(g, 2):
+            return True, 2
+    # Attached لِلْـ (lunar) or لِلشَّـ (solar): لِ + لْ or لِ + bare ل + sun-shadda
+    if c0 == "ل" and KASRA_CH in d0 and n >= 4:
+        c1, d1 = g[1]
+        c2, d2 = g[2]
+        if c1 == "ل" and (SUKUN_CH in d1 or (not d1 and c2 in SUN_LETTERS and SHADDA_CH in d2)):
+            return True, 1
+    return False, 0
+
+
+def _is_plural_or_dual_ending(skel: str, g: Sequence[Tuple[str, List[str]]]) -> bool:
+    """Exempt dual (-انِ / -ينِ) and sound masculine plural (-ونَ / -ينَ) from final-vowel check."""
+    if len(g) < 4:
+        return False
+    # Check ending in bare و/ي/ا followed by ن with fatha or kasra
+    last_c, last_ds = g[-1]
+    prev_c, prev_ds = g[-2]
+    if last_c == "ن":
+        if prev_c == "ي" and not prev_ds and (FATHA_CH in last_ds or KASRA_CH in last_ds):
+            return True
+        if prev_c == "و" and not prev_ds and FATHA_CH in last_ds:
+            return True
+        if prev_c == "ا" and not prev_ds and KASRA_CH in last_ds:
+            return True
+        # Dual in oblique case: ـَيْنِ (ya with sukun + nun with kasra)
+        if prev_c == "ي" and SUKUN_CH in prev_ds and KASRA_CH in last_ds:
+            return True
+    return False
+
+
+def _is_pronoun_suffixed_noun(g: Sequence[Tuple[str, List[str]]]) -> bool:
+    """True if word ends with an attached possessive pronoun (ـهُ / ـهَا / ـهُمْ / ـكَ / ـنَا / ـي)."""
+    if len(g) < 3:
+        return False
+    last_c, last_ds = g[-1]
+    prev_c, _ = g[-2]
+    # Pronoun suffixes: ـهُ/ـهِ, ـهَا, ـهُمْ, ـكَ/ـكِ, ـكُمْ, ـنَا
+    if last_c == "ه" and bool(set(last_ds) & {DAMMA_CH, KASRA_CH, SUKUN_CH}):
+        return True
+    if last_c == "ا" and not last_ds and prev_c in ("ه", "ن"):
+        return True
+    if last_c == "م" and prev_c in ("ه", "ك"):
+        return True
+    if last_c == "ك" and bool(set(last_ds) & {FATHA_CH, KASRA_CH}):
+        return True
+    return False
+
+
+def _is_standalone_prep(word: str, g: Sequence[Tuple[str, List[str]]]) -> bool:
+    """True only when `word` is unambiguously a preposition (excludes interrogative مَنْ / مَنِ)."""
+    skel = DIAC_STRIP_RE.sub("", word)
+    if skel not in STANDALONE_PREPS:
+        return False
+    if skel == "من":
+        # Must have KASRA on م (مِنْ / مِنَ), NEVER FATHA (مَنْ = who!)
+        return bool(g) and KASRA_CH in g[0][1]
+    return True
+
+
+def _check_definite_genitive(word: str, g: Sequence[Tuple[str, List[str]]], is_hemistich_end: bool) -> Optional[str]:
+    """Verify a definite `الـ`-noun governed by a preposition does not carry nominative/accusative case."""
+    if not g:
+        return None
+    skel = DIAC_STRIP_RE.sub("", word)
+    # Strip leading و/ف/ب/ك/ل for invariant lookup
+    core_skel = skel
+    for pref in ("وب", "فب", "وك", "فك", "و", "ف", "ب", "ك", "ل"):
+        if core_skel.startswith(pref + "ال"):
+            core_skel = core_skel[len(pref):]
+            break
+    if core_skel in DEFINITE_INVARIANT:
+        return None
+    if _is_plural_or_dual_ending(skel, g):
+        return None
+    # Poetic alif-itlaq at end of hemistich (e.g. بِالْحُكْمَا) ends in bare ا
+    if is_hemistich_end and g[-1][0] in ("ا", "ى", "و", "ي") and not g[-1][1]:
+        return None
+    # Words ending in bare madd (مقصور/منقوص like الْهُدَى / الْقَاضِي / الْعُلَا) have estimated case
+    if g[-1][0] in ("ا", "ى", "ي", "و") and not g[-1][1]:
+        return None
+
+    last_c, last_ds = g[-1]
+    last_set = set(last_ds)
+    # Definite noun governed by a preposition CANNOT take DAMMA or FATHA (unless pronoun suffix, impossible on الـ!)
+    if DAMMA_CH in last_set or TAN_D in last_set:
+        return f"خطأ نحوي: رفع المجرور المعرّف بـ (ال) في ({word})"
+    if FATHA_CH in last_set or TAN_F in last_set:
+        # Exclude rare `عَلَى اللَّهَ`? No, اللَّهِ MUST be kasra! Exclude indeclinable `الْآنَ` (already in DEFINITE_INVARIANT).
+        # Exclude feminine sound plural? No, جمع المؤنث السالم يُجر بالكسرة (بِالصَّالِحَاتِ)!
+        return f"خطأ نحوي: نصب المجرور المعرّف بـ (ال) في ({word})"
+    return None
+
+
+class ArabicFluencyAuditor:
+    """High-precision Classical Arabic Nahw, Diacritics & Surface Fluency Auditor."""
+
+    def audit_hemistich(self, text: str, *, is_ajuz: bool = False, is_tadwir: bool = False) -> Tuple[List[str], List[str]]:
+        hard: List[str] = []
+        soft: List[str] = []
+        clean = NON_AR_RE.sub(" ", text.replace(TATWEEL_CH, "").strip())
+        words = [w for w in clean.split() if w]
+        if not words:
+            return hard, soft
+
+        prev_word = ""
+        prev_g: List[Tuple[str, List[str]]] = []
+        prev_was_prep = False
+        prev_was_jazm = False
+
+        for w_idx, raw_w in enumerate(words):
+            is_last = (w_idx == len(words) - 1)
+            skel = DIAC_STRIP_RE.sub("", raw_w)
+            g = _segment_graphemes(raw_w)
+            if not g:
+                continue
+
+            # 1. Impossible / corrupted diacritics
+            for l_idx, (ch, ds) in enumerate(g):
+                pvs = {d for d in ds if d in PRIMARY_VOWELS}
+                if len(pvs) > 1:
+                    hard.append(f"تشكيل متضارب على نفس الحرف في ({raw_w})")
+                    break
+                if SHADDA_CH in ds and SUKUN_CH in ds:
+                    hard.append(f"اجتماع الشدة والسكون في ({raw_w})")
+                    break
+                if ch in ("ا", "ى") and (set(ds) & {FATHA_CH, DAMMA_CH, KASRA_CH, SUKUN_CH, SHADDA_CH}):
+                    hard.append(f"حركة على ألف عارية في ({raw_w})")
+                    break
+                # Impossible mid-word ة or ى
+                if ch == "ة" and l_idx < len(g) - 1:
+                    hard.append(f"تاء مربوطة وسط الكلمة في ({raw_w})")
+                    break
+                if ch == "ى" and l_idx < len(g) - 1:
+                    hard.append(f"ألف مقصورة وسط الكلمة في ({raw_w})")
+                    break
+                if l_idx + 1 < len(g):
+                    nch, nds = g[l_idx + 1]
+                    if SUKUN_CH in ds and nch in ("ا", "ى") and not nds:
+                        if not (l_idx + 1 == len(g) - 1 and ch == "و" and nch == "ا"):
+                            hard.append(f"سكون متبوع بألف مد في ({raw_w})")
+                            break
+                    if SUKUN_CH in ds and SUKUN_CH in nds and (l_idx + 1 < len(g) - 1):
+                        hard.append(f"التقاء ساكنين حشواً في ({raw_w})")
+                        break
+                    if ch == "ا" and not ds and nch in ("أ", "إ"):
+                        hard.append(f"إملاء فاسد (اأ/اإ) في ({raw_w})")
+                        break
+
+            # 2. Definite `الـ` + Tanwin on the same word (ignores medial `ال` like بَالِغًا)
+            has_def_al = _is_definite_al_word(g, 0) or (
+                len(g) >= 4 and g[0][0] in ("و", "ف", "ب", "ك", "ل", "أ") and _is_definite_al_word(g, 1)
+            ) or (
+                len(g) >= 5 and g[0][0] in ("و", "ف") and g[1][0] in ("ب", "ك") and _is_definite_al_word(g, 2)
+            )
+            has_tanwin = bool(set(g[-1][1]) & {TAN_F, TAN_D, TAN_K}) or (
+                len(g) >= 2 and g[-1][0] == "ا" and not g[-1][1] and TAN_F in g[-2][1]
+            )
+            if has_def_al and has_tanwin:
+                hard.append(f"اجتماع أداة التعريف (ال) والتنوين في ({raw_w})")
+
+            # 3. Consecutive standalone prepositions (e.g., فِي عَلَى / مِنْ إِلَى)
+            cur_is_prep = _is_standalone_prep(raw_w, g)
+            if prev_was_prep and cur_is_prep:
+                hard.append(f"تتابع حرفَي جر ({prev_word} {raw_w})")
+
+            # 4. Definite `الـ`-noun case check after standalone preposition
+            if prev_was_prep and _is_definite_al_word(g, 0):
+                err = _check_definite_genitive(raw_w, g, is_hemistich_end=is_last)
+                if err:
+                    hard.append(err)
+
+            # 5. Definite attached-preposition (`بِالْـ` / `كَالْـ` / `لِلْـ`) case check
+            is_att_prep, _ = _is_attached_prep_definite(g)
+            if is_att_prep:
+                err = _check_definite_genitive(raw_w, g, is_hemistich_end=is_last)
+                if err:
+                    hard.append(err)
+
+            # 6. Indicative (`DAMMA`) sound present verb after jussive `لَمْ`
+            # Exempt 3-letter Form I defective-waw jussives: يَـ[Cْ]ـ[Cُ] (e.g., لَمْ يَعْفُ، لَمْ يَدْعُ، لَمْ يَرْجُ)
+            if prev_was_jazm and len(g) >= 3:
+                c0, d0 = g[0]
+                lc, lds = g[-1]
+                is_defective_jussive_waw = (len(g) == 3 and SUKUN_CH in g[1][1])
+                # Present verb prefix (يَ/يُ/تَ/تُ/نَ/نُ/أَ/أُ), ending in bare DAMMA (not shadda+damma doubled verb, not pronoun suffix)
+                if (
+                    not is_defective_jussive_waw
+                    and c0 in ("ي", "ت", "ن", "أ")
+                    and bool(set(d0) & {FATHA_CH, DAMMA_CH})
+                    and DAMMA_CH in lds
+                    and SHADDA_CH not in lds
+                    and lc not in ("ه", "ك")
+                    and not _is_definite_al_word(g, 0)
+                ):
+                    hard.append(f"خطأ نحوي: رفع الفعل المضارع بعد ({prev_word}) في ({raw_w})")
+
+            # 7. Immediate consecutive word repetition
+            if prev_word and skel and skel == DIAC_STRIP_RE.sub("", prev_word) and len(skel) >= 2:
+                soft.append(f"تكرار فوري متتالي ({raw_w})")
+
+            # 8. Dangling hemistich-end checks
+            if is_last and not is_tadwir:
+                if skel in DANGLING_ARTICLES:
+                    hard.append(f"بتر أداة/حرف متصل في نهاية الشطر ({raw_w})")
+                elif is_ajuz and skel in DANGLING_AJUZ_ENDS:
+                    hard.append(f"نهاية بيت معلّقة بحرف/أداة ناقصة ({raw_w})")
+                elif (not is_ajuz) and skel in HANGING_SADR_ENDS:
+                    soft.append(f"نهاية صدر معلّقة ({raw_w})")
+
+            prev_word = raw_w
+            prev_g = g
+            prev_was_prep = cur_is_prep
+            prev_was_jazm = (skel in JAZM_PARTICLES)
+
+        return hard, soft
+
+    def audit_bayt(self, sadr: str, ajuz: str) -> FluencyResult:
+        """Audit a full vocalized Arabic bayt for Nahw, diacritic integrity, and surface fluency."""
+        is_tadwir = sadr.rstrip().endswith(TATWEEL_CH) or ajuz.lstrip().startswith(TATWEEL_CH)
+        h_s, w_s = self.audit_hemistich(sadr, is_ajuz=False, is_tadwir=is_tadwir)
+        h_a, w_a = self.audit_hemistich(ajuz, is_ajuz=True, is_tadwir=is_tadwir)
+        hard = h_s + h_a
+        soft = w_s + w_a
+
+        # Bayt-level lexical diversity & repetition checks
+        all_words = [
+            DIAC_STRIP_RE.sub("", w)
+            for w in NON_AR_RE.sub(" ", (sadr + " " + ajuz).replace(TATWEEL_CH, "")).split()
+            if DIAC_STRIP_RE.sub("", w)
+        ]
+        n_total = max(1, len(all_words))
+        n_stop = sum(1 for w in all_words if w in STOPWORDS)
+        stop_ratio = round(n_stop / n_total, 3)
+
+        content_words = [w for w in all_words if w not in STOPWORDS and len(w) >= 3]
+        n_content = len(content_words)
+        uniq_content = len(set(content_words))
+        uniq_ratio = round(uniq_content / max(1, n_content), 3) if n_content else 1.0
+
+        # Detect repeated content words inside the same bayt
+        seen_c: Dict[str, int] = {}
+        for cw in content_words:
+            seen_c[cw] = seen_c.get(cw, 0) + 1
+        for cw, cnt in seen_c.items():
+            if cnt >= 2:
+                soft.append(f"تكرار كلمة محتوى ({cw}×{cnt})")
+
+        if stop_ratio >= 0.55:
+            soft.append(f"حشو مرتفع بكلمات وظيفية ({int(stop_ratio * 100)}%)")
+
+        # Compute clean 0..100 fluency score & generation rerank penalty
+        raw_deduct = 30 * len(hard) + 12 * len(soft)
+        score = max(0, min(100, 100 - raw_deduct))
+        penalty = round(1.5 * len(hard) + 0.35 * len(soft), 3)
+
+        return FluencyResult(
+            ok=(len(hard) == 0),
+            score=score,
+            penalty=penalty,
+            hard_errors=hard,
+            soft_warnings=soft,
+            stopword_ratio=stop_ratio,
+            unique_content_ratio=uniq_ratio,
+        )
+
+    def audit_poem(self, bayts: Sequence[Tuple[str, str]]) -> PoemFluencyResult:
+        """Audit all verses of a poem and aggregate Nahw/diacritic integrity."""
+        results = [self.audit_bayt(s, a) for s, a in bayts]
+        num = len(results)
+        valid_n = sum(1 for r in results if r.ok)
+        all_hard: List[str] = []
+        all_soft: List[str] = []
+        for idx, r in enumerate(results, start=1):
+            for err in r.hard_errors:
+                all_hard.append(f"البيت {idx}: {err}")
+            for warn in r.soft_warnings:
+                all_soft.append(f"البيت {idx}: {warn}")
+        avg_score = round(sum(r.score for r in results) / max(1, num)) if num else 100
+        return PoemFluencyResult(
+            ok=(len(all_hard) == 0),
+            score=int(avg_score),
+            valid_bayts=valid_n,
+            num_bayts=num,
+            hard_errors=all_hard,
+            soft_warnings=all_soft,
+            bayt_results=results,
+        )
+
+
+__all__ = ["ArabicFluencyAuditor", "FluencyResult", "PoemFluencyResult"]
