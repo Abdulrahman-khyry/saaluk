@@ -470,10 +470,7 @@ st.markdown(
     """<style>
     .rtl {direction: rtl; text-align: right; white-space: pre-wrap; font-size: 1.1rem; line-height: 1.9;}
     textarea, .stTextInput input, .stChatInput textarea {direction: rtl; text-align: right;}
-    [data-testid="stChatInput"] {direction: rtl;}
-    [data-testid="stChatInput"] textarea {padding-right: 0.9rem !important; padding-left: 2.6rem !important;}
-    [data-testid="stChatInputSubmitButton"] {left: 0.45rem !important; right: auto !important;}
-    [data-testid="stChatInputSubmitButton"] svg {transform: scaleX(-1);}
+    [data-testid="stChatInput"] textarea {padding-right: 3.4rem !important; padding-left: 0.9rem !important;}
     .poem {font-size: 1.35rem; line-height: 2.4; text-align: center; direction: rtl;
            background: rgba(127,127,127,.08); border-radius: 12px; padding: 1rem 1.2rem;}
     .poem .bayt {display: flex; justify-content: center; gap: 3rem; flex-wrap: wrap;}
@@ -547,11 +544,9 @@ with tab_chat:
     hc1, hc2 = st.columns([4, 1], vertical_alignment="center")
     hc1.caption(f"Chat SFT variant. Each message is answered independently (no memory). "
                 f"Max {MAX_CHAT_CHARS} characters in, {MAX_CHAT_TOKENS} tokens out.")
-    clear_slot = hc2.empty()
-    if st.session_state.chat:
-        if clear_slot.button("🗑️ Clear", key="clear_chat_btn", use_container_width=True):
-            st.session_state.chat = []
-            st.rerun()
+    if hc2.button("🗑️ Clear", key="clear_chat_btn", disabled=not st.session_state.chat, use_container_width=True):
+        st.session_state.chat = []
+        st.rerun()
 
     # Always render history AND new messages ABOVE the chat input box
     chat_area = st.container()
@@ -580,7 +575,6 @@ with tab_chat:
             elapsed_s=round(time.perf_counter() - t0_chat, 2),
         )
         st.session_state.chat = (st.session_state.chat + [("assistant", text)])[-MAX_CHAT_HISTORY:]
-        st.rerun()
 
 # ---------------- Base ----------------
 with tab_base:
