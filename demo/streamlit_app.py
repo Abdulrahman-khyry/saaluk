@@ -266,6 +266,11 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
         fields.append({"name": "الصدر", "value": str(d.get("sadr") or "-")[:400], "inline": False})
         fields.append({"name": "العجز", "value": str(d.get("ajuz") or "-")[:400], "inline": False})
         fields.append({"name": "النتيجة", "value": f"البحر المكتشف: {det}\nالروي: ({d.get('rawi') or '-'}) · الحركة: {d.get('rawi_haraka') or '-'}\nالمسافة: {d.get('min_edit_distance')} · الزمن: {d.get('elapsed_ms')} ms", "inline": False})
+    elif ev == "visit":
+        title = "👀 زيارة جديدة للموقع (New Visit)"
+        color = 0x0EA5E9
+        ref = record.get("referer") or "مباشر (Direct)"
+        fields.append({"name": "تفاصيل الزيارة", "value": f"الرابط المحيل: `{ref}`", "inline": False})
     else:
         title = f"📌 حدث: {ev}"
         color = 0x64748B
@@ -327,8 +332,10 @@ def log_usage(event: str, **data: Any) -> None:
             with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
                 f.write(line)
         webhook = _get_secret("SAALUK_LOG_WEBHOOK")
-        if webhook and event != "visit":
-            _send_webhook_async(webhook, record, raw_ip)
+        if webhook:
+            # Skip noisy automated bots/crawlers on bare page visits; log all real browser visits & all interactions
+            if event != "visit" or meta.get("device") != "Bot / CLI":
+                _send_webhook_async(webhook, record, raw_ip)
     except Exception:
         pass
 
