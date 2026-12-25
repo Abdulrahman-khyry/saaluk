@@ -239,15 +239,15 @@ FootSpec = Dict[str, str]  # weight_pattern -> Arabic taf'ila name
 FT_FAULUN_HASHW: FootSpec = {"LHH": "فَعُولُنْ", "LHL": "فَعُولُ"}
 FT_FAULUN_START: FootSpec = {"LHH": "فَعُولُنْ", "LHL": "فَعُولُ", "HH": "فَعْلُنْ(ثلم)"}
 FT_FAULUN_END: FootSpec = {
-    "LHH": "فَعُولُنْ", "LHS": "فَعُولْ", "LH": "فَعُو", "H": "فَعْ", "LHL": "فَعُولُ", "LHHS": "فَعُولَانْ"
+    "LHH": "فَعُولُنْ", "LS": "فَعُولْ", "LH": "فَعُو", "H": "فَعْ", "LHL": "فَعُولُ", "LHS": "فَعُولَانْ"
 }
 
 FT_MAFAILUN_HASHW: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHLH": "مَفَاعِلُنْ", "LHHL": "مَفَاعِيلُ"}
-FT_TAWIL_END: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHLH": "مَفَاعِلُنْ", "LHH": "فَعُولُنْ", "LHHS": "مَفَاعِيلْ"}
+FT_TAWIL_END: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHLH": "مَفَاعِلُنْ", "LHH": "فَعُولُنْ", "LHS": "مَفَاعِيلْ"}
 FT_HAZAJ_END: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHH": "فَعُولُنْ", "LHHL": "مَفَاعِيلُ", "LHLH": "مَفَاعِلُنْ"}
 
 FT_MUFAALATUN: FootSpec = {"LHLLH": "مُفَاعَلَتُنْ", "LHHH": "مُفَاعَلْتُنْ"}
-FT_WAFIR_END: FootSpec = {"LHH": "فَعُولُنْ", "LHHS": "فَعُولَانْ"}
+FT_WAFIR_END: FootSpec = {"LHH": "فَعُولُنْ", "LHS": "فَعُولَانْ"}
 
 FT_MUSTAFILUN: FootSpec = {"HHLH": "مُسْتَفْعِلُنْ", "LHLH": "مُتَفْعِلُنْ", "HLLH": "مُسْتَعِلُنْ"}
 FT_MUSTAFILUN_RAJAZ: FootSpec = {
@@ -429,9 +429,9 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
         KhalilVariantRule(
             name="tam",
             # Tawil has ONE mandatory maqbud arud (مَفَاعِلُنْ = LHLH) outside tasri',
-            # pairing with 3 classical darbs: sahih (LHHH), maqbud (LHLH), mahdhuf (LHH), plus maqsur (LHHS).
-            arud_to_darbs={"LHLH": _p(("LHHH", "LHLH", "LHH", "LHHS"))},
-            darb_classes={"LHHH": "sahih", "LHLH": "maqbud", "LHH": "mahdhuf", "LHHS": "maqsur"},
+            # pairing with 3 classical darbs: sahih (LHHH), maqbud (LHLH), mahdhuf (LHH), plus maqsur (LHS).
+            arud_to_darbs={"LHLH": _p(("LHHH", "LHLH", "LHH", "LHS"))},
+            darb_classes={"LHHH": "sahih", "LHLH": "maqbud", "LHH": "mahdhuf", "LHS": "maqsur"},
         ),
     ],
     "madid": [
@@ -477,8 +477,8 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
     "wafir": [
         KhalilVariantRule(
             name="tam",
-            arud_to_darbs={"LHH": _p(("LHH", "LHHS"))},
-            darb_classes={"LHH": "maqtuf", "LHHS": "maqtuf_mudhayyal"},
+            arud_to_darbs={"LHH": _p(("LHH", "LHS"))},
+            darb_classes={"LHH": "maqtuf", "LHS": "maqtuf_mudhayyal"},
         ),
         KhalilVariantRule(
             name="majzu",
@@ -587,12 +587,12 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
         KhalilVariantRule(
             name="tam",
             arud_to_darbs={
-                "HLH": _p(("HLH", "HLS", "HH")),
-                "LLH": _p(("LLH", "LLS", "HH")),
+                "HLH": _p(("HLH", "HLS", "LLH", "LLS", "HH")),
+                "LLH": _p(("HLH", "HLS", "LLH", "LLS", "HH")),
             },
             darb_classes={
-                "HLH": "matwi_maksuf", "HLS": "matwi_mawquf",
-                "LLH": "makhbul_maksuf", "LLS": "makhbul_mawquf",
+                "HLH": "maksuf", "LLH": "maksuf",
+                "HLS": "mawquf", "LLS": "mawquf",
                 "HH": "aslam", "HS": "aslam_mudhayyal",
             },
         ),
@@ -660,12 +660,12 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
         KhalilVariantRule(
             name="tam",
             arud_to_darbs={
-                "LHH": _p(("LHH", "LHS", "LH", "H", "LHHS")),
-                "LHL": _p(("LHH", "LHS", "LH", "H", "LHHS")),
-                "LH": _p(("LHH", "LHS", "LH", "H")),
+                "LHH": _p(("LHH", "LS", "LH", "H", "LHS")),
+                "LHL": _p(("LHH", "LS", "LH", "H", "LHS")),
+                "LH": _p(("LHH", "LS", "LH", "H")),
             },
             darb_classes={
-                "LHH": "sahih", "LHS": "maqsur", "LH": "mahdhuf", "H": "abtar", "LHHS": "mudhayyal",
+                "LHH": "sahih", "LS": "maqsur", "LH": "mahdhuf", "H": "abtar", "LHS": "mudhayyal",
             },
         ),
         KhalilVariantRule(
@@ -1798,6 +1798,10 @@ class EvalArudVerifier:
             for aw, av, a_names, a_pats in a_parsed:
                 if av != sv:
                     continue
+                # Classical Khalil rule: kharm/thalm (فَعْلُنْ(ثلم)) is permitted ONLY at
+                # the opening foot of the sadr, NEVER at the start of the ajuz.
+                if a_names and "ثلم" in a_names[0]:
+                    continue
                 darb_pat = a_pats[-1]
                 if rule.pair_ok(arud_pat, darb_pat, is_tasri=False):
                     used_tasri = qafiya_matches and (arud_pat == darb_pat)
@@ -1814,6 +1818,8 @@ class EvalArudVerifier:
                 arud_pat = s_pats[-1]
                 for aw, av, a_names, a_pats in a_parsed:
                     if av != sv:
+                        continue
+                    if a_names and "ثلم" in a_names[0]:
                         continue
                     darb_pat = a_pats[-1]
                     if rule.pair_ok(arud_pat, darb_pat, is_tasri=True):
@@ -1880,7 +1886,12 @@ class EvalArudVerifier:
         if is_tadwir and not matched_map:
             s_clean = sadr.rstrip().rstrip(TATWEEL_CH)
             a_clean = ajuz.lstrip().lstrip(TATWEEL_CH)
-            full_weights = self.syllabify_arabic_line(s_clean + a_clean, lengthen_final=True)
+            joined_candidates = [s_clean + a_clean, s_clean + " " + a_clean]
+            full_weights: List[str] = []
+            for jc in joined_candidates:
+                for fw in self.syllabify_arabic_line(jc, lengthen_final=True):
+                    if fw not in full_weights:
+                        full_weights.append(fw)
             for fw in full_weights:
                 for m in EVAL_METER_RANKING:
                     for cut in range(4, len(fw) - 3):
