@@ -162,17 +162,37 @@ def log_usage(event: str, **data: Any) -> None:
 
 
 def _maybe_render_admin_panel() -> None:
-    """Hidden admin log viewer enabled only when SAALUK_ADMIN_KEY is configured and matched via ?admin=..."""
+    """Hidden admin log viewer triggered via ?admin=1 with a masked password input
+    (accepts ANY strong password with #, &, +, spaces, etc., and never puts the password in the URL)."""
     admin_key = _get_secret("SAALUK_ADMIN_KEY")
     if not admin_key:
         return
     try:
-        provided = str(st.query_params.get("admin", ""))
+        flag = str(st.query_params.get("admin", "")).strip()
     except Exception:
         return
-    if not provided or not hmac.compare_digest(provided, admin_key):
+    if not flag:
         return
+
+    # Support either ?admin=1 (password input box) or legacy direct match
+    if hmac.compare_digest(flag, admin_key):
+        st.session_state["_saaluk_admin_ok"] = True
+
+    if not st.session_state.get("_saaluk_admin_ok"):
+        with st.expander("🔐 Admin Login", expanded=True):
+            pw = st.text_input("Admin password", type="password", key="_saaluk_admin_pw")
+            if st.button("Unlock logs", key="_saaluk_admin_btn"):
+                if pw and hmac.compare_digest(pw, admin_key):
+                    st.session_state["_saaluk_admin_ok"] = True
+                    st.rerun()
+                else:
+                    st.error("Invalid password.")
+        return
+
     with st.expander("🔐 Admin: Usage Telemetry Logs", expanded=True):
+        if st.button("Lock / Sign out", key="_saaluk_admin_logout"):
+            st.session_state["_saaluk_admin_ok"] = False
+            st.rerun()
         if not USAGE_LOG_FILE.is_file():
             st.info("No usage events logged yet.")
             return
