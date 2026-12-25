@@ -14,7 +14,6 @@ from __future__ import annotations
 import datetime as _dt
 import gc
 import hashlib
-import hmac
 import html
 import json
 import os
@@ -51,7 +50,7 @@ MIN_BASE_TOKENS = 32
 MAX_BASE_TOKENS = 200
 MAX_HEMISTICH_CHARS = 150
 
-# ---- Usage telemetry (JSONL + optional async webhook + optional secret admin viewer) ----
+# ---- Usage telemetry (local JSONL + optional async Discord/JSON webhook; zero web admin UI) ----
 USAGE_LOG_DIR = Path(os.environ.get("SAALUK_LOG_DIR") or (Path(__file__).resolve().parent / "logs"))
 USAGE_LOG_FILE = USAGE_LOG_DIR / "usage_events.jsonl"
 _LOG_LOCK = threading.Lock()
@@ -112,15 +111,45 @@ def _get_session_id() -> str:
     return str(st.session_state["_saaluk_sid"])
 
 
+def _format_discord_message(record: Dict[str, Any]) -> str:
+    ev = record.get("event", "?")
+    country = record.get("country") or "??"
+    host = record.get("host") or "?"
+    sid = record.get("sid") or "-"
+    d = record.get("data") or {}
+    header = f"**[{ev.upper()}]** `{host}` | 🌍 `{country}` | sid=`{sid}`"
+    if ev == "poetry":
+        body = (
+            f"Meter: `{d.get('meter')}` | Rawi: `{d.get('rawi')}` | "
+            f"Verses: `{d.get('generated_bayts')}/{d.get('requested_bayts')}` | `{d.get('elapsed_s')}s`\n"
+            f"{str(d.get('output') or '(none)')[:1200]}"
+        )
+    elif ev == "chat":
+        body = (
+            f"**User:** {str(d.get('prompt') or '')[:400]}\n"
+            f"**Sa'luk ({d.get('elapsed_s')}s):** {str(d.get('output') or '')[:1000]}"
+        )
+    elif ev == "base":
+        body = (
+            f"**Prompt:** {str(d.get('prompt') or '')[:400]}\n"
+            f"**Continuation ({d.get('elapsed_s')}s):** {str(d.get('output') or '')[:1000]}"
+        )
+    elif ev == "verify":
+        body = (
+            f"**Sadr:** {str(d.get('sadr') or '')[:200]}\n"
+            f"**Ajuz:** {str(d.get('ajuz') or '')[:200]}\n"
+            f"**Result:** valid=`{d.get('valid')}` | meter=`{d.get('detected_meter')}` | rawi=`{d.get('rawi')}` ({d.get('elapsed_ms')} ms)"
+        )
+    else:
+        body = json.dumps(d, ensure_ascii=False)[:1200]
+    return f"{header}\n{body}"[:1950]
+
+
 def _send_webhook_async(url: str, record: Dict[str, Any]) -> None:
     def _post() -> None:
         try:
-            if "discord.com/api/webhooks/" in url:
-                ev = record.get("event", "?")
-                country = record.get("country") or "??"
-                host = record.get("host") or "?"
-                summary = json.dumps(record.get("data", {}), ensure_ascii=False)[:1400]
-                payload = {"content": f"**[{ev}]** `{host}` | `{country}` | sid=`{record.get('sid')}`\n```json\n{summary}\n```"}
+            if "discord.com/api/webhooks/" in url or "discordapp.com/api/webhooks/" in url:
+                payload: Dict[str, Any] = {"content": _format_discord_message(record)}
             else:
                 payload = record
             req = urllib.request.Request(
@@ -129,7 +158,7 @@ def _send_webhook_async(url: str, record: Dict[str, Any]) -> None:
                 headers={"Content-Type": "application/json", "User-Agent": "saaluk-demo-logger/1.0"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=3):
+            with urllib.request.urlopen(req, timeout=4):
                 pass
         except Exception:
             pass
@@ -138,7 +167,7 @@ def _send_webhook_async(url: str, record: Dict[str, Any]) -> None:
 
 
 def log_usage(event: str, **data: Any) -> None:
-    """Thread-safe, zero-crash JSONL event logger (+ optional webhook)."""
+    """Thread-safe, zero-crash JSONL event logger (+ optional async webhook)."""
     try:
         now_utc = _dt.datetime.now(_dt.timezone.utc)
         record: Dict[str, Any] = {
@@ -159,64 +188,6 @@ def log_usage(event: str, **data: Any) -> None:
             _send_webhook_async(webhook, record)
     except Exception:
         pass
-
-
-def _maybe_render_admin_panel() -> None:
-    """Hidden admin log viewer triggered via ?admin=1 with a masked password input
-    (accepts ANY strong password with #, &, +, spaces, etc., and never puts the password in the URL)."""
-    admin_key = _get_secret("SAALUK_ADMIN_KEY")
-    if not admin_key:
-        return
-    try:
-        flag = str(st.query_params.get("admin", "")).strip()
-    except Exception:
-        return
-    if not flag:
-        return
-
-    # Support either ?admin=1 (password input box) or legacy direct match
-    if hmac.compare_digest(flag, admin_key):
-        st.session_state["_saaluk_admin_ok"] = True
-
-    if not st.session_state.get("_saaluk_admin_ok"):
-        with st.expander("🔐 Admin Login", expanded=True):
-            pw = st.text_input("Admin password", type="password", key="_saaluk_admin_pw")
-            if st.button("Unlock logs", key="_saaluk_admin_btn"):
-                if pw and hmac.compare_digest(pw, admin_key):
-                    st.session_state["_saaluk_admin_ok"] = True
-                    st.rerun()
-                else:
-                    st.error("Invalid password.")
-        return
-
-    with st.expander("🔐 Admin: Usage Telemetry Logs", expanded=True):
-        if st.button("Lock / Sign out", key="_saaluk_admin_logout"):
-            st.session_state["_saaluk_admin_ok"] = False
-            st.rerun()
-        if not USAGE_LOG_FILE.is_file():
-            st.info("No usage events logged yet.")
-            return
-        raw = USAGE_LOG_FILE.read_text(encoding="utf-8", errors="replace")
-        lines = [l for l in raw.splitlines() if l.strip()]
-        st.caption(f"Total logged events: **{len(lines)}** · File: `{USAGE_LOG_FILE.name}`")
-        st.download_button("Download usage_events.jsonl", raw, file_name="usage_events.jsonl", mime="application/json")
-        rows = []
-        for l in reversed(lines[-100:]):
-            try:
-                r = json.loads(l)
-                rows.append({
-                    "time": r.get("ts_local"),
-                    "event": r.get("event"),
-                    "country": r.get("country") or "-",
-                    "host": r.get("host") or "-",
-                    "sid": r.get("sid"),
-                    "ip_hash": r.get("ip_hash") or "-",
-                    "details": json.dumps(r.get("data", {}), ensure_ascii=False)[:240],
-                })
-            except Exception:
-                pass
-        if rows:
-            st.dataframe(rows, use_container_width=True)
 
 # Generation meters (10, supported by the poetry protocol)
 GEN_METER_LABEL = {m: f"{m.capitalize()} ({METER_LATTICE_GRAMMAR[m][0]})" for m in METERS}
@@ -375,8 +346,6 @@ render_model_caption()
 if not st.session_state.get("_visit_logged"):
     st.session_state["_visit_logged"] = True
     log_usage("visit")
-
-_maybe_render_admin_panel()
 
 tab_poetry, tab_chat, tab_base, tab_verify, tab_about = st.tabs(
     ["✒️ Poetry", "💬 Chat", "✍️ Base completion", "🔍 Prosody verifier", "ℹ️ Limitations"])
