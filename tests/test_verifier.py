@@ -261,3 +261,47 @@ def test_classical_masterpieces(verifier, meter, sadr, ajuz):
     res = verifier.evaluate_bayt(sadr, ajuz, target_meter=meter)
     assert res.valid is True, (meter, res)
     assert res.detected_meter == meter
+    assert res.prosody_score == 100
+    assert res.khalil_circle is not None
+    assert res.sadr_arud_writing and res.ajuz_arud_writing
+    assert len(res.sadr_zihafat) == len(res.sadr_tafail)
+    assert len(res.ajuz_zihafat) == len(res.ajuz_tafail)
+
+
+def test_khalil_scholarly_diagnostics_and_qafiya_anatomy(verifier):
+    """Test Arud writing, Khalil symbols, zihaf labels, qafiya name/ta'sis, and break diagnosis."""
+    # Imru al-Qays Mu'allaqa: دائرة المختلف، قافية مطلقة متداركة، تفعيلة مقبوضة
+    res = verifier.evaluate_bayt(
+        "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+        "بِسِقْطِ اللِّوَى بَيْنَ الدَّخُولِ فَحَوْمَلِ",
+        target_meter="tawil",
+    )
+    assert res.khalil_circle == "دائرة المختلف"
+    assert res.sadr_zihafat == ["سالمة", "سالمة", "سالمة", "قبض"]
+    assert res.ajuz_zihafat == ["سالمة", "سالمة", "قبض", "قبض"]
+    assert "حَبِيبِنْ" in res.sadr_arud_writing
+    assert res.qafiya_info["type"] == "مطلقة (متحركة)"
+    assert "المتدارك" in str(res.qafiya_info["name"])
+    assert res.qafiya_info["tasis"] is False
+
+    # Ta'sis detection: نَوَاهِلٌ / مَنَازِلِ / قَائِمِ (alif separated from rawi by 1 consonant)
+    q_tasis = verifier.analyze_qafiya_full("مَنَازِلِ", "LHLH")
+    assert q_tasis["tasis"] is True
+    assert q_tasis["dakhil"] == "ز"
+
+    # Pinpoint break diagnosis on Bug #3 (وَعِنْدَ اللَّهِ ...)
+    broken = verifier.evaluate_bayt(
+        "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+        "وَعِنْدَ اللَّهِ لَيْسَ الْمَشَاعِرُ بِالْفَخْمَا",
+        target_meter="tawil",
+    )
+    assert broken.valid is False
+    assert broken.prosody_score < 100
+    assert any("العجز" in d and "#2" in d for d in broken.diagnosis), broken.diagnosis
+
+    # Low vocalization warning on unvocalized Arabic
+    unvoc = verifier.evaluate_bayt("هذا بيت شعر جديد", "ليس له وزن ولا قافية", target_meter="tawil")
+    assert unvoc.vocalization_ratio < 0.2
+    assert "low_vocalization" in unvoc.notes
+    assert any("نسبة التشكيل" in d for d in unvoc.diagnosis)
+
