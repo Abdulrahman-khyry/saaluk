@@ -554,7 +554,7 @@ with tab_chat:
         for role, msg in st.session_state.chat:
             st.chat_message(role).markdown(rtl_html(msg), unsafe_allow_html=True)
 
-    prompt = st.chat_input("اكتب رسالة بالعربي… مثال: اهلا، ما هي عاصمة مصر؟", max_chars=MAX_CHAT_CHARS)
+    prompt = st.chat_input(" ", max_chars=MAX_CHAT_CHARS)
     if prompt and prompt.strip():
         prompt = prompt.strip()[:MAX_CHAT_CHARS]
         st.session_state.chat = (st.session_state.chat + [("user", prompt)])[-MAX_CHAT_HISTORY:]
