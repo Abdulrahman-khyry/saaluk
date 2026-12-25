@@ -367,13 +367,21 @@ def bayt_logprob(model, tokenizer, prompt: str, bayt: str) -> float:
     return float(token_lp[len(pids) - 1:].mean().item())
 
 
-def sadr_valid(verifier: ArudVerifier, sadr: str, meter: str) -> bool:
-    """Quick prosodic check on a candidate sadr (same expression as the v3 pipeline)."""
+def sadr_valid(
+    verifier: ArudVerifier,
+    sadr: str,
+    meter: str,
+    *,
+    allow_tasri: bool = False,
+    variant: Optional[str] = None,
+) -> bool:
+    """Prosodic check on a candidate sadr enforcing Khalil arud rules (fixes multi-reading join bug)."""
     if len(sadr.split()) < 2 or "<|" in sadr:
         return False
     try:
-        syllables = verifier.syllabify_arabic_line(sadr)
-        return verifier.closest_meter_distance("".join(syllables), meter) == 0
+        return verifier.is_valid_sadr(
+            sadr, meter, allow_tasri=allow_tasri, variant=variant, strict_arud=True
+        )
     except Exception:
         return False
 
@@ -427,6 +435,11 @@ def _branched_core(
     sadr_filter: Optional[Callable[[str], bool]] = None,
     ajuz_extra_filter: Optional[Callable[[str, str], bool]] = None,
     penalty_fn: Optional[Callable[[str], float]] = None,
+    allow_tasri: bool = True,
+    target_variant: Optional[str] = None,
+    target_darb_class: Optional[str] = None,
+    target_ridf: Optional[str] = None,
+    enforce_ridf: bool = False,
 ) -> BranchedResult:
     t0 = time.time()
     result = BranchedResult(meter=meter, rawi=rawi, found=None)
@@ -475,7 +488,7 @@ def _branched_core(
                     continue
                 if sadr_filter is not None and not sadr_filter(sadr):
                     continue
-                if sadr_valid(verifier, sadr, meter):
+                if sadr_valid(verifier, sadr, meter, allow_tasri=allow_tasri, variant=target_variant):
                     seen.add(sadr)
                     good.append(sadr)
                     if len(good) >= config.max_good_sadrs:
@@ -505,13 +518,22 @@ def _branched_core(
                         continue
                     if ajuz_extra_filter is not None and not ajuz_extra_filter(sadr, ajuz):
                         continue
-                    check = verifier.evaluate_bayt(sadr, ajuz, target_meter=meter)
-                    if check.valid and check.detected_meter == meter and check.rawi == rawi:
-                        bayt = f"{sadr}  {ajuz}"
-                        if bayt not in candidates:
-                            candidates.append(bayt)
-                            if len(candidates) >= config.max_candidates:
-                                break
+                    check = verifier.evaluate_bayt(
+                        sadr, ajuz, target_meter=meter, strict_arud=True, allow_tasri=allow_tasri
+                    )
+                    if not (check.valid and check.detected_meter == meter and check.rawi == rawi):
+                        continue
+                    if target_variant is not None and check.variant != target_variant:
+                        continue
+                    if target_darb_class is not None and check.darb_class != target_darb_class:
+                        continue
+                    if enforce_ridf and check.ridf != target_ridf:
+                        continue
+                    bayt = f"{sadr}  {ajuz}"
+                    if bayt not in candidates:
+                        candidates.append(bayt)
+                        if len(candidates) >= config.max_candidates:
+                            break
 
         # ---- Phase 3: rerank valid candidates by log-probability - repetition ----
         result.candidates = candidates
@@ -604,9 +626,14 @@ def generate_poem(
     poem_ha_wasl: Optional[bool] = None
     poem_haraka: Optional[str] = None      # verifier qafiya label, e.g. "kasra"
     poem_vowel: Optional[str] = None       # legacy raw vowel char for penalty opt-out
+    poem_variant: Optional[str] = None     # structural variant ("tam" / "majzu")
+    poem_darb_class: Optional[str] = None  # canonical darb class (enforces توحيد الضرب)
+    poem_darb_tafila: Optional[str] = None
+    poem_ridf: Optional[str] = None
+    has_first_bayt = False
     steps: list[BranchedResult] = []
 
-    for _ in range(num_bayts):
+    for bayt_idx in range(num_bayts):
         context = header + ("\n".join(bayts) + "\n" if bayts else "")
 
         def sadr_filter(sadr: str, _starts=used_starts) -> bool:
@@ -629,6 +656,11 @@ def generate_poem(
         step = _branched_core(
             model, tokenizer, meter, rawi, config, verifier, lexicon, context,
             sadr_filter=sadr_filter, ajuz_extra_filter=ajuz_filter, penalty_fn=penalty,
+            allow_tasri=(bayt_idx == 0),
+            target_variant=poem_variant,
+            target_darb_class=poem_darb_class,
+            target_ridf=poem_ridf,
+            enforce_ridf=(strict_rhyme and has_first_bayt),
         )
         steps.append(step)
         if step.found is None:
@@ -636,19 +668,31 @@ def generate_poem(
         best = step.found
         bayts.append(best)
         best_sadr, best_ajuz = best.split("  ", 1)
+        best_eval = verifier.evaluate_bayt(
+            best_sadr, best_ajuz, target_meter=meter, strict_arud=True, allow_tasri=(bayt_idx == 0)
+        )
         used_rhymes.add(norm_word(best_ajuz.split()[-1]))
         used_starts.add(tuple(norm_word(w) for w in best_sadr.split()[:2]))
         if poem_ha_wasl is None:
             poem_ha_wasl = rhyme_signature(best_ajuz, rawi)[0]
         if poem_haraka is None:
-            _, poem_haraka, _ = verifier.analyze_qafiya(best_ajuz)
+            poem_haraka = best_eval.rawi_haraka
         if poem_vowel is None:
             poem_vowel = rhyme_signature(best_ajuz, rawi)[1]
+        if not has_first_bayt:
+            poem_variant = best_eval.variant
+            poem_darb_class = best_eval.darb_class
+            poem_darb_tafila = best_eval.darb_tafila
+            poem_ridf = best_eval.ridf
+            has_first_bayt = True
         prev_words |= {norm_word(w) for w in best.split() if len(norm_word(w)) >= 2}
 
     return {
         "meter": meter,
         "rawi": rawi,
+        "variant": poem_variant,
+        "darb_class": poem_darb_class,
+        "darb_tafila": poem_darb_tafila,
         "bayts": bayts,
         "complete": len(bayts) == num_bayts,
         "strict_rhyme": strict_rhyme,

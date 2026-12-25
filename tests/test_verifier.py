@@ -1,10 +1,10 @@
-"""Unit tests for the independent prosodic verifier (no torch / network needed)."""
+"""Unit tests for the independent Khalil prosodic verifier (no torch / network needed)."""
 
 from __future__ import annotations
 
 import pytest
 
-from arabic_poetry.verifier import ArudVerifier, EvalArudVerifier, VerifyResult
+from arabic_poetry.verifier import ArudVerifier, EvalArudVerifier, PoemVerifyResult, VerifyResult
 
 
 @pytest.fixture(scope="module")
@@ -32,6 +32,10 @@ def test_imru_al_qays_opening_tawil(verifier):
     assert res.valid is True
     assert res.detected_meter == "tawil"
     assert res.detected_meter_ar == "الطويل"
+    assert res.variant == "tam"
+    assert res.arud_tafila == "مَفَاعِلُنْ"
+    assert res.darb_tafila == "مَفَاعِلُنْ"
+    assert res.darb_class == "maqbud"
     assert res.min_edit_distance == 0
     assert res.sadr_tafail == ["فَعُولُنْ", "مَفَاعِيلُنْ", "فَعُولُنْ", "مَفَاعِلُنْ"]
     assert res.ajuz_tafail == ["فَعُولُنْ", "مَفَاعِيلُنْ", "فَعُولُ", "مَفَاعِلُنْ"]
@@ -65,8 +69,17 @@ def test_kamil_verse(verifier):
 
 def test_kamil_sadr_lattice(verifier):
     """Sadr sanity check used by the branched generator."""
-    syl = verifier.syllabify_arabic_line("إِنَّ الْمُرَبَّعِ فِي السَّمَا")
-    assert verifier.closest_meter_distance("".join(syl), "kamil") == 0
+    assert verifier.is_valid_sadr("إِنَّ الْمُرَبَّعِ فِي السَّمَا", "kamil") is True
+
+
+def test_sadr_valid_with_multiple_ishba_readings(verifier):
+    """Regression: sadrs containing pronoun ـهُ/ـهِ produce 2 readings and must still validate."""
+    sadr = "وَيَسْقِيكَ مِنْ عَذْبِ الْفُرَاتِ بِهِ النَّدَى"
+    # Even simpler guaranteed Tawil sadr with pronoun بِهِ (preceded by short vowel):
+    sadr_tawil = "فَإِنَّ بِهِ عِزًّا يَدُومُ عَلَى الْمَدَى"
+    readings = verifier.syllabify_arabic_line(sadr_tawil)
+    assert len(readings) == 2
+    assert verifier.is_valid_sadr(sadr_tawil, "tawil") is True
 
 
 def test_unvocalized_text_is_rejected(verifier):
@@ -89,6 +102,7 @@ def test_qafiya_analysis(verifier):
     assert verifier.analyze_qafiya("قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ") == ("ل", "kasra", None)
     assert verifier.analyze_qafiya("الْكِتَابُ") == ("ب", "damma", "alif")
     assert verifier.analyze_qafiya("دَمِي") == ("م", "kasra", None)
+    assert verifier.analyze_qafiya("الْحَيَاةَ") == ("ة", "fatha", "alif")
 
 
 def test_phrase_attached_analyses(verifier):
@@ -107,3 +121,143 @@ def test_grammar_covers_16_meters(verifier):
         "sari", "munsarih", "khafif", "mudari", "muqtadab", "mujtath", "mutaqarib", "mutadarak",
     }
     assert expected.issubset(set(verifier._grammar.keys()))
+
+
+# =============================================================================
+# Regression tests for the 3 Tawil prosody bugs & Khalil classical rules
+# =============================================================================
+
+def test_tawil_rejects_non_maqbud_arud_outside_tasri(verifier):
+    """Bug #2: Tawil arud is mandatorily maqbud (مَفَاعِلُنْ) outside tasri'."""
+    res = verifier.evaluate_bayt(
+        "أَلَيْسَ عَلَى الْفَتْحِ الصَّرِيخِ إِذَا مَا",
+        "شَرَحْتُ إِلَيْهِ وَالْفُتُوحُ رَمَاكُلُ",
+        target_meter="tawil",
+    )
+    assert res.valid is False
+    assert res.min_edit_distance > 0
+    assert "invalid_arud_or_variant_mismatch" in res.notes
+    assert verifier.is_valid_sadr("أَلَيْسَ عَلَى الْفَتْحِ الصَّرِيخِ إِذَا مَا", "tawil", allow_tasri=False) is False
+
+
+def test_tawil_allows_genuine_tasri_in_opening_bayt(verifier):
+    """Positive control: امرؤ القيس (أَلَا عِمْ صَبَاحًا أَيُّهَا الطَّلَلُ الْبَالِي) uses sahih tasri'."""
+    res = verifier.evaluate_bayt(
+        "أَلَا عِمْ صَبَاحًا أَيُّهَا الطَّلَلُ الْبَالِي",
+        "وَهَلْ يَعِمَنْ مَنْ كَانَ فِي الْعُصُرِ الْخَالِي",
+        target_meter="tawil",
+    )
+    assert res.valid is True
+    assert res.is_tasri is True
+    assert res.arud_tafila == "مَفَاعِيلُنْ"
+    assert res.darb_tafila == "مَفَاعِيلُنْ"
+    assert res.darb_class == "sahih"
+
+
+@pytest.mark.parametrize(
+    "broken_ajuz",
+    [
+        "وَعِنْدَ اللَّهِ لَيْسَ الْمَشَاعِرُ بِالْفَخْمَا",   # shadda + fatha
+        "وَعِنْدَ اللََّهِ لَيْسَ الْمَشَاعِرُ بِالْفَخْمَا",  # fatha + shadda (reversed Unicode order)
+        "وَعِنْدَ اللّهِ لَيْسَ الْمَشَاعِرُ بِالْفَخْمَا",   # shadda only
+        "وَعِنْدَ اللهِ لَيْسَ الْمَشَاعِرُ بِالْفَخْمَا",    # unvocalized lam
+        "وَعِنْدَ اللّٰهِ لَيْسَ الْمَشَاعِرُ بِالْفَخْمَا",   # dagger alif
+    ],
+)
+def test_allah_orthography_and_no_illegal_ha_ishba(verifier, broken_ajuz):
+    """Bug #3: اللَّهِ must always carry its spoken long alif and never take pronoun-hā' ishba'."""
+    res = verifier.evaluate_bayt(
+        "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+        broken_ajuz,
+        target_meter="tawil",
+    )
+    assert res.valid is False
+    assert res.ajuz_weights == "LHHHLHHLHLLHHH"
+
+
+def test_classical_orthography_and_pronoun_ha_rule(verifier):
+    """Verify unwritten alifs, stacked-prefix wasl, silent alif-fariqa, and Khalil hā' ishba'."""
+    # Unwritten alif with clitics
+    assert verifier.syllabify_arabic_line("وَاللَّهِ", False) == ["HHL"]
+    assert verifier.syllabify_arabic_line("بِاللَّهِ", False) == ["HHL"]
+    assert verifier.syllabify_arabic_line("لِلَّهِ", False) == ["HHL"]
+    assert verifier.syllabify_arabic_line("اللَّهُمَّ", False) == ["HHHL"]
+    assert verifier.syllabify_arabic_line("وَهَذَا", True) == ["LHH"]
+    assert verifier.syllabify_arabic_line("كَذَلِكَ", False) == ["LHLL"]
+    assert verifier.syllabify_arabic_line("وَلَكِنَّهُ", False) == ["LHHLL"]
+
+    # Stacked-prefix hamzat wasl (وَبِالْ / فَبِالْ)
+    assert verifier.syllabify_arabic_line("وَبِالْحُكْمَا", True) == ["LHHH"]
+    assert verifier.syllabify_arabic_line("وَبِالسَّيْفِ", False) == ["LHHL"]
+
+    # Silent alif-fariqa after ـَوْا and ـُوا
+    assert verifier.syllabify_arabic_line("رَأَوْا", False) == ["LH"]
+    assert verifier.syllabify_arabic_line("كَتَبُوا", False) == ["LLH"]
+
+    # Pronoun hā' ishba': allowed after short vowel (بِهِ), forbidden after sukun/madd (عَلَيْهِ/فِيهِ/اللَّهِ)
+    assert len(verifier.syllabify_arabic_line("بِهِ قَلْبِي")) == 2
+    assert len(verifier.syllabify_arabic_line("عَلَيْهِ قَلْبِي")) == 1
+    assert len(verifier.syllabify_arabic_line("فِيهِ قَلْبِي")) == 1
+    assert len(verifier.syllabify_arabic_line("اللَّهِ قَلْبِي")) == 1
+
+
+def test_poem_level_darb_consistency(verifier):
+    """Bug #1: Mixing Tawil darb مَفَاعِلُنْ with مَفَاعِيلُنْ in one poem must be rejected."""
+    b_maqbud = (
+        "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+        "بِسِقْطِ اللِّوَى يَغْدُو الْفَتَى يَتَوَقَّمَا",
+    )
+    b_sahih = (
+        "فَتُوضِحَ فَالْمِقْرَاةِ لَمْ يَعْفُ رَسْمُهَا",
+        "بِقَوْلٍ يُرِي الْأَعْدَاءَ عَدْلًا وَبِالْحُكْمَا",
+    )
+    res = verifier.evaluate_poem([b_maqbud, b_sahih], target_meter="tawil")
+    assert isinstance(res, PoemVerifyResult)
+    assert res.valid is False
+    assert res.valid_bayts == 2  # both individually valid Tawil
+    assert res.darb_consistent is False
+    assert any("darb mismatch" in e for e in res.errors)
+
+    # Consistent Mu'allaqa opening (both maqbud مَفَاعِلُنْ) must pass!
+    ok_poem = verifier.evaluate_poem(
+        [
+            ("قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ", "بِسِقْطِ اللِّوَى بَيْنَ الدَّخُولِ فَحَوْمَلِ"),
+            ("فَتُوضِحَ فَالْمِقْرَاةِ لَمْ يَعْفُ رَسْمُهَا", "لِمَا نَسَجَتْهَا مِنْ جَنُوبٍ وَشَمْأَلِ"),
+        ],
+        target_meter="tawil",
+    )
+    assert ok_poem.valid is True
+    assert ok_poem.darb_consistent is True
+    assert ok_poem.darb_class == "maqbud"
+
+
+def test_rejects_tam_majzu_mismatch_within_single_bayt(verifier):
+    """A bayt must never mix a majzu sadr (3 feet) with a tam ajuz (4 feet)."""
+    res = verifier.evaluate_bayt(
+        "مُسْتَفْعِلُنْ فَاعِلُنْ مُسْتَفْعِلُنْ",  # 3 feet (majzu basit)
+        "فِي حَدِّهِ الْحَدُّ بَيْنَ الْجِدِّ وَاللَّعِبِ",  # 4 feet (tam basit)
+        target_meter="basit",
+    )
+    assert res.valid is False
+
+
+@pytest.mark.parametrize(
+    ("meter", "sadr", "ajuz"),
+    [
+        ("tawil", "سَتُبْدِي لَكَ الْأَيَّامُ مَا كُنْتَ جَاهِلًا", "وَيَأْتِيكَ بِالْأَخْبَارِ مَنْ لَمْ تُزَوِّدِ"),
+        ("tawil", "عَلَى قَدْرِ أَهْلِ الْعَزْمِ تَأْتِي الْعَزَائِمُ", "وَتَأْتِي عَلَى قَدْرِ الْكِرَامِ الْمَكَارِمُ"),
+        ("tawil", "سَلِي إِنْ جَهِلْتِ النَّاسَ عَنَّا وَعَنْهُمُ", "فَلَيْسَ سَوَاءً عَالِمٌ وَجَهُولُ"),
+        ("basit", "السَّيْفُ أَصْدَقُ أَنْبَاءً مِنَ الْكُتُبِ", "فِي حَدِّهِ الْحَدُّ بَيْنَ الْجِدِّ وَاللَّعِبِ"),
+        ("basit", "الْخَيْلُ وَاللَّيْلُ وَالْبَيْدَاءُ تَعْرِفُنِي", "وَالسَّيْفُ وَالرُّمْحُ وَالْقِرْطَاسُ وَالْقَلَمُ"),
+        ("basit", "بَانَتْ سُعَادُ فَقَلْبِي الْيَوْمَ مَتْبُولُ", "مُتَيَّمٌ إِثْرَهَا لَمْ يُفْدَ مَكْبُولُ"),
+        ("kamil", "إِنَّ الَّذِي سَمَكَ السَّمَاءَ بَنَى لَنَا", "بَيْتًا دَعَائِمُهُ أَعَزُّ وَأَطْوَلُ"),
+        ("wafir", "أَلَا هُبِّي بِصَحْنِكِ فَاصْبَحِينَا", "وَلَا تُبْقِي خُمُورَ الْأَنْدَرِينَا"),
+        ("khafif", "صُنْتُ نَفْسِي عَمَّا يُدَنِّسُ نَفْسِي", "وَتَرَفَّعْتُ عَنْ جَدَا كُلِّ جِبْسِ"),
+        ("mutaqarib", "إِذَا الشَّعْبُ يَوْمًا أَرَادَ الْحَيَاةَ", "فَلَا بُدَّ أَنْ يَسْتَجِيبَ الْقَدَرْ"),
+        ("ramal", "جَادَكَ الْغَيْثُ إِذَا الْغَيْثُ هَمَى", "يَا زَمَانَ الْوَصْلِ بِالْأَنْدَلُسِ"),
+    ],
+)
+def test_classical_masterpieces(verifier, meter, sadr, ajuz):
+    res = verifier.evaluate_bayt(sadr, ajuz, target_meter=meter)
+    assert res.valid is True, (meter, res)
+    assert res.detected_meter == meter

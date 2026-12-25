@@ -1,19 +1,37 @@
 """
-verifier_eval.py — Independent Syllable-Phonology + DP Taf'ila-Lattice Prosodic Evaluator.
+verifier.py — Independent Syllable-Phonology + DP Taf'ila-Lattice Prosodic Evaluator.
 
-COMPLETELY INDEPENDENT from verifier_train.py (zero shared prosodic/meter code) to prevent
-GRPO Reward Hacking in M3 and provide clean ground-truth auditing for ArudBench-OOD.
+Completely independent from any training-side verifier, with zero heavy dependencies
+(pure Python standard library).
 
 Independent Architecture:
-  1. Phonological Segmenter & Syllabifier (`syllabify_arabic_line`):
-     Maps vocalized Arabic into explicit phonological phonemes (C, V) -> Arabic syllable
-     structures (CV -> light 'L', CVC/CVV -> heavy 'H', CVVC/CVCC -> superheavy 'S')
-     with classical phonology (assimilation, gemination, elision of hamzat wasl & hiatus).
-  2. Dynamic Programming Taf'ila Lattice Parser (`parse_meter_lattice`):
-     Uses explicit foot-by-foot Khalil grammar (Hashw feet + Arud/Darb feet expressed in
-     L/H/S syllable weights!) via DP backtracking to recover exact named Taf'ilat
-     (e.g. ['فعولن', 'مفاعيلن', 'فعولن', 'مفاعلن']) and compute exact prosodic edit distance.
-  3. Classical Qafiya Auditor (Rawi, Haraka/Iqwaa, Ridf, Itaa) operating on final syllables.
+  1. Classical Phonological Normalizer & Syllabifier (`syllabify_arabic_line`):
+     - Canonicalizes Unicode diacritic ordering (shadda/vowel/dagger order-invariant).
+     - Expands classical orthographic words with unwritten long alifs and silent letters
+       (اللَّه/وَاللَّه/لِلَّه/اللَّهُمَّ، هَذَا/هَذِهِ/ذَلِكَ، لَكِنْ/لَكِنَّ+ضمائر،
+       إِلَه، الرَّحْمَن، السَّمَوَات، أُولَئِكَ، مِائَة، عَمْرُو، أَنَا، ألف التفريق ـُوا/ـَوْا).
+     - Enforces the classical Khalil rule for pronoun hā' ishba' (إشباع هاء الغائب):
+       only on pronoun ـهُ/ـهِ preceded by a short vowel (متحرك), never after sukun/madd
+       or on root-hā' words like اللَّهِ.
+     - Maps vocalized Arabic into phonological segments (C, V, M) -> syllable weights
+       (CV -> 'L', CVC/CVM -> 'H', CVMC/CVCC -> 'S') with hamzat wasl & hiatus elision.
+  2. Dynamic Programming Khalil Taf'ila-Lattice Parser (`parse_meter_lattice`, `evaluate_bayt`):
+     - Covers all 16 Khalil meters with explicit per-variant (تام / مجزوء) foot grammars.
+     - Separates Arud (عروض — end of sadr) from Darb (ضرب — end of ajuz) and enforces
+       Khalil's valid (arud, darb) compatibility pairs + same-variant matching between
+       sadr and ajuz (never mixing مجزوء sadr with تام ajuz).
+     - Detects genuine Tasri' (التصريع — matching qafiya + matching metrical ending)
+       and allows the arud to adopt the darb pattern only under Tasri'.
+  3. Classical Qafiya & Full-Poem Auditor (`analyze_qafiya`, `evaluate_poem`):
+     - Verifies meter & variant unity, darb-type unity (توحيد الضرب across all bayts),
+       rawi unity, iqwaa (إقواء), sinad al-ridf (سناد الردف), itaa (إيطاء), and
+       pronoun-hā' wasl consistency across multi-bayt poems.
+
+Public API:
+    from arabic_poetry.verifier import ArudVerifier, EvalArudVerifier, VerifyResult, PoemVerifyResult
+    verifier = ArudVerifier()
+    result = verifier.evaluate_bayt(sadr, ajuz, target_meter="tawil")
+    poem_res = verifier.evaluate_poem([(s1, a1), (s2, a2)], target_meter="tawil")
 """
 
 from __future__ import annotations
@@ -21,7 +39,7 @@ from __future__ import annotations
 import itertools
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 # =============================================================================
 # Standalone Phonological Constants (L = short CV [1], H = long CVC/CVV [10], S = [100])
@@ -37,43 +55,176 @@ TAN_K = "\u064D"
 DAGGER_CH = "\u0670"
 SILA_W_CH = "\u06E5"
 SILA_Y_CH = "\u06E6"
+TATWEEL_CH = "\u0640"
 
+PRIMARY_VOWELS = frozenset({FATHA_CH, DAMMA_CH, KASRA_CH, TAN_F, TAN_D, TAN_K, SUKUN_CH})
 DIACS = frozenset({
     FATHA_CH, DAMMA_CH, KASRA_CH, SUKUN_CH, SHADDA_CH,
     TAN_F, TAN_D, TAN_K, DAGGER_CH, SILA_W_CH, SILA_Y_CH,
 })
 LETTERS = frozenset("ءآأؤإئابةتثجحخدذرزسشصضطظعغفقكلمنهوىيٱ")
 NON_AR_RE = re.compile(r"[^\u0621-\u063A\u0641-\u064A\u0671\u064B-\u0652\u0670\u06E5\u06E6\s]")
+DIAC_STRIP_RE = re.compile(r"[\u064B-\u0652\u0670\u06E5\u06E6\u0640]")
+PUNCT_STRIP = '،؛؟!.:"«»()[]{}-—'
 
-# Classical lexical phonetic spelling overrides (independent dictionary)
-LEXICAL_PHONETIC_OVERRIDES: Dict[str, str] = {
-    "أَنَا": "أَنَ",
+# Root-hā' words (bare skeleton) where final ـهُ/ـهِ is NEVER the 3sg pronoun and
+# must NEVER receive optional pronoun-hā' ishba' inside a hemistich.
+ROOT_HA_SKELETONS: FrozenSet[str] = frozenset({
+    "الله", "والله", "بالله", "فالله", "تالله", "لله", "ولله", "فلله",
+    "إله", "اله", "وإله", "واله", "بإله", "لإله", "الإله", "الاله",
+    "سفه", "وله", "بله", "شفه", "نبه", "تيه", "وجه", "فقه", "شبه",
+    "كره", "جاه", "مياه", "تجاه", "متاه", "جباه", "شفاه",
+})
+
+# Classical lexical phonetic overrides (keys are in canonical diacritic order: SHADDA before vowel)
+_RAW_LEXICAL_PHONETIC_OVERRIDES: Dict[str, str] = {
     "هٰذَا": "هَاذَا", "هَذَا": "هَاذَا",
     "هٰذِهِ": "هَاذِهِ", "هَذِهِ": "هَاذِهِ",
     "هٰذِي": "هَاذِي", "هَذِي": "هَاذِي",
+    "هٰذَانِ": "هَاذَانِ", "هَذَانِ": "هَاذَانِ",
+    "هٰذَيْنِ": "هَاذَيْنِ", "هَذَيْنِ": "هَاذَيْنِ",
+    "هٰؤُلَاءِ": "هَاؤُلَاءِ", "هَؤُلَاءِ": "هَاؤُلَاءِ",
+    "هٰؤُلَاءُ": "هَاؤُلَاءُ", "هَؤُلَاءُ": "هَاؤُلَاءُ",
+    "هٰؤُلَاءَ": "هَاؤُلَاءَ", "هَؤُلَاءَ": "هَاؤُلَاءَ",
+    "هٰكَذَا": "هَاكَذَا", "هَكَذَا": "هَاكَذَا",
     "ذٰلِكَ": "ذَالِكَ", "ذَلِكَ": "ذَالِكَ",
+    "ذٰلِكُمْ": "ذَالِكُمْ", "ذَلِكُمْ": "ذَالِكُمْ",
+    "ذٰلِكُمَا": "ذَالِكُمَا", "ذَلِكُمَا": "ذَالِكُمَا",
+    "ذٰلِكُنَّ": "ذَالِكُنَّ", "ذَلِكُنَّ": "ذَالِكُنَّ",
     "لٰكِنْ": "لَاكِنْ", "لَكِنْ": "لَاكِنْ",
+    "لٰكِنِ": "لَاكِنِ", "لَكِنِ": "لَاكِنِ",
     "لٰكِنَّ": "لَاكِنَّ", "لَكِنَّ": "لَاكِنَّ",
-    "وَلٰكِنْ": "وَلَاكِنْ", "وَلَكِنْ": "وَلَاكِنْ",
-    "وَلٰكِنَّ": "وَلَاكِنَّ", "وَلَكِنَّ": "وَلَاكِنَّ",
     "إِلٰهٌ": "إِلَاهٌ", "إِلٰهٍ": "إِلَاهٍ", "إِلٰهَ": "إِلَاهَ",
-    "إِلٰهُ": "إِلَاهُ", "إِلٰهِ": "إِلَاهِ",
-    "الرَّحْمٰنُ": "الرَّحْمَانُ", "الرَّحْمٰنِ": "الرَّحْمَانِ",
+    "إِلٰهُ": "إِلَاهُ", "إِلٰهِ": "إِلَاهِ", "إِلٰهًا": "إِلَاهًا",
+    "إِلَهٌ": "إِلَاهٌ", "إِلَهٍ": "إِلَاهٍ", "إِلَهَ": "إِلَاهَ",
+    "إِلَهُ": "إِلَاهُ", "إِلَهِ": "إِلَاهِ", "إِلَهًا": "إِلَاهًا",
+    "الرَّحْمٰنُ": "الرَّحْمَانُ", "الرَّحْمٰنِ": "الرَّحْمَانِ", "الرَّحْمٰنَ": "الرَّحْمَانَ",
+    "الرَّحْمَنُ": "الرَّحْمَانُ", "الرَّحْمَنِ": "الرَّحْمَانِ", "الرَّحْمَنَ": "الرَّحْمَانَ",
     "أُولَٰئِكَ": "أُلَائِكَ", "أُولَئِكَ": "أُلَائِكَ",
-    "أُولُو": "أُلُو", "أُولِي": "أُلِي",
+    "أُولُو": "أُلُو", "أُولِي": "أُلِي", "أُولَاتُ": "أُلَاتُ", "أُولَاتِ": "أُلَاتِ",
     "مِائَةٌ": "مِئَةٌ", "مِائَةٍ": "مِئَةٍ", "مِائَةَ": "مِئَةَ",
-    "عَمْرُو": "عَمْرُ", "عَمْرٍو": "عَمْرٍ", "طٰهَ": "طَاهَا",
-    "اللّٰهُ": "الْلَاهُ", "اللّٰهِ": "الْلَاهِ", "اللّٰهَ": "الْلَاهَ",
-    "اللَّهُ": "الْلَاهُ", "اللَّهِ": "الْلَاهِ", "اللَّهَ": "الْلَاهَ",
-    "وَاللّٰهُ": "وَلْلَاهُ", "وَاللّٰهِ": "وَلْلَاهِ", "وَاللّٰهَ": "وَلْلَاهَ",
-    "بِاللّٰهِ": "بِلْلَاهِ", "فَاللّٰهُ": "فَلْلَاهُ",
-    "تَاللّٰهِ": "تَلْلَاهِ", "لِلّٰهِ": "لِلْلَاهِ", "لِلَّهِ": "لِلْلَاهِ",
+    "مِائَةُ": "مِئَةُ", "مِائَةِ": "مِئَةِ", "مِائَتَانِ": "مِئَتَانِ", "مِائَتَيْنِ": "مِئَتَيْنِ",
+    "عَمْرُو": "عَمْرُ", "عَمْرٌو": "عَمْرٌ", "عَمْرٍو": "عَمْرٍ",
+    "طٰهَ": "طَاهَا", "طَهَ": "طَاهَا",
+    "دَاوُدُ": "دَاوُودُ", "دَاوُدَ": "دَاوُودَ", "دَاوُدِ": "دَاوُودِ",
 }
+
+_CLITIC_PREFIXES: Tuple[str, ...] = ("وَ", "فَ", "بِ", "كَ", "لِ", "أَ", "تَ")
+_ALLAH_CLITICS: Dict[str, str] = {
+    "وَا": "وَلْلَاه", "فَا": "فَلْلَاه", "بِا": "بِلْلَاه", "تَا": "تَلْلَاه",
+    "وَٱ": "وَلْلَاه", "فَٱ": "فَلْلَاه", "بِٱ": "بِلْلَاه", "تَٱ": "تَلْلَاه",
+}
+
+
+def _canonicalize_word_diacritics(word: str) -> str:
+    """Strip interior tatweel and sort each letter's diacritics canonically: SHADDA -> vowel -> dagger/sila."""
+    w = word.replace(TATWEEL_CH, "")
+    out: List[str] = []
+    cur_letter = ""
+    cur_diacs: List[str] = []
+
+    def _flush() -> None:
+        if not cur_letter:
+            return
+        out.append(cur_letter)
+        if cur_diacs:
+            sh = [d for d in cur_diacs if d == SHADDA_CH]
+            pv = [d for d in cur_diacs if d in PRIMARY_VOWELS]
+            ex = [d for d in cur_diacs if d in (DAGGER_CH, SILA_W_CH, SILA_Y_CH)]
+            if sh:
+                out.append(SHADDA_CH)
+            if pv:
+                out.append(pv[0])
+            if ex:
+                out.append(ex[0])
+
+    for ch in w:
+        if ch in DIACS:
+            cur_diacs.append(ch)
+        else:
+            _flush()
+            cur_letter = ch
+            cur_diacs = []
+    _flush()
+    return "".join(out)
+
+
+# Canonicalize every key & pattern at import time so Unicode diacritic ordering can never mismatch
+LEXICAL_PHONETIC_OVERRIDES: Dict[str, str] = {
+    _canonicalize_word_diacritics(k): _canonicalize_word_diacritics(v)
+    for k, v in _RAW_LEXICAL_PHONETIC_OVERRIDES.items()
+}
+_LAKINNA_PREFIXES: Tuple[str, ...] = tuple(_canonicalize_word_diacritics(s) for s in ("لَكِنَّ", "لٰكِنَّ"))
+_ILAH_PREFIXES: Tuple[str, ...] = tuple(_canonicalize_word_diacritics(s) for s in ("إِلَه", "إِلٰه", "الْإِلَه", "الْإِلٰه"))
+_RAHMAN_PREFIXES: Tuple[str, ...] = tuple(_canonicalize_word_diacritics(s) for s in ("الرَّحْمَن", "الرَّحْمٰن"))
+_SAMAWAT_PREFIXES: Tuple[str, ...] = tuple(_canonicalize_word_diacritics(s) for s in ("السَّمَوَات", "السَّمٰوَات", "سَمَوَات", "سَمٰوَات"))
+
+
+def _expand_phonetic_word(raw_w: str) -> str:
+    """Apply canonical diacritic normalization + classical Arabic phonetic spelling rules."""
+    w = _canonicalize_word_diacritics(raw_w)
+    if w in LEXICAL_PHONETIC_OVERRIDES:
+        return LEXICAL_PHONETIC_OVERRIDES[w]
+
+    skel = DIAC_STRIP_RE.sub("", w)
+
+    # 1. Divine name اللَّه / اللَّهُمَّ (all diacritic variants: اللَّهِ, اللّٰهِ, اللّهِ, اللهِ, and clitics)
+    if skel in ("الله", "ٱلله"):
+        tail = w[w.rfind("ه") + 1:]
+        return "الْلَاه" + tail
+    if skel in ("اللهم", "ٱللهم"):
+        tail = w[w.rfind("ه") + 1:]
+        return "الْلَاه" + tail
+    if skel == "لله":
+        tail = w[w.rfind("ه") + 1:]
+        return "لِلْلَاه" + tail
+    if skel in ("ولله", "فلله"):
+        lead = w[:2] if len(w) >= 2 and w[1] in DIACS else (w[0] + FATHA_CH)
+        tail = w[w.rfind("ه") + 1:]
+        return lead + "لِلْلَاه" + tail
+    if skel in ("والله", "فالله", "بالله", "تالله", "وٱلله", "فٱلله", "بٱلله", "تٱلله"):
+        for pref, repl in _ALLAH_CLITICS.items():
+            if w.startswith(pref):
+                tail = w[w.rfind("ه") + 1:]
+                return repl + tail
+        # Unvocalized clitic fallback (e.g., واللهِ)
+        c0 = skel[0]
+        v0 = KASRA_CH if c0 == "ب" else FATHA_CH
+        tail = w[w.rfind("ه") + 1:]
+        return f"{c0}{v0}لْلَاه{tail}"
+
+    # 2. Clitic-prefixed lexical overrides (e.g., وَهَذَا, بِهَذِهِ, كَذَلِكَ, وَلَكِنْ, بِالرَّحْمَنِ, وَأُولَئِكَ)
+    for pref in _CLITIC_PREFIXES:
+        if w.startswith(pref) and len(w) > len(pref) + 1:
+            rest = w[len(pref):]
+            if rest in LEXICAL_PHONETIC_OVERRIDES:
+                return pref + LEXICAL_PHONETIC_OVERRIDES[rest]
+            for lk in _LAKINNA_PREFIXES:
+                if rest.startswith(lk):
+                    return pref + _canonicalize_word_diacritics("لَاكِنَّ") + rest[len(lk):]
+            for il in _ILAH_PREFIXES:
+                if rest.startswith(il):
+                    return pref + il[:-1] + "اه" + rest[len(il):]
+            for rh in _RAHMAN_PREFIXES:
+                if rest.startswith(rh):
+                    return pref + _canonicalize_word_diacritics("الرَّحْمَان") + rest[len(rh):]
+
+    # 3. Stem-level prefixes without clitics: لَكِنَّ+pronoun, إِلَه+suffix, السَّمَوَات
+    for lk in _LAKINNA_PREFIXES:
+        if w.startswith(lk):
+            return _canonicalize_word_diacritics("لَاكِنَّ") + w[len(lk):]
+    for il in _ILAH_PREFIXES:
+        if w.startswith(il):
+            return il[:-1] + "اه" + w[len(il):]
+    for sm in _SAMAWAT_PREFIXES:
+        if w.startswith(sm):
+            return sm[:-3] + "اوَات" + w[len(sm):]
+
+    return w
 
 
 # =============================================================================
 # Syllable-Weight Taf'ila Grammar (L=1, H=10, S=100)
-# Notice: Every foot is represented in pure syllable weights (L/H/S), NOT binary!
 #   فعولن   = L H H   (1 10 10)      | فعولُ  = L H L  (1 10 1)
 #   مفاعيلن = L H H H (1 10 10 10)   | مفاعلن = L H L H (1 10 1 10) | مفاعيلُ = L H H L
 #   مفاعلتن = L H L L H              | مفاعلتن(عصب) = L H H H
@@ -109,7 +260,10 @@ FT_RAJAZ_END: FootSpec = {
 
 FT_FAILUN_HASHW: FootSpec = {"HLH": "فَاعِلُنْ", "LLH": "فَعِلُنْ"}
 FT_BASIT_END: FootSpec = {"LLH": "فَعِلُنْ", "HH": "فَعْلُنْ", "HLH": "فَاعِلُنْ", "HS": "فَعْلَانْ"}
-FT_BASIT_MAJZU_END: FootSpec = {"HHLH": "مُسْتَفْعِلُنْ", "HHH": "مَفْعُولُنْ", "LHLH": "مُتَفْعِلُنْ", "HHLS": "مُسْتَفْعِلَانْ"}
+FT_BASIT_MAJZU_END: FootSpec = {
+    "HHLH": "مُسْتَفْعِلُنْ", "HHH": "مَفْعُولُنْ", "LHLH": "مُتَفْعِلُنْ",
+    "LHH": "فَعُولُنْ", "HHLS": "مُسْتَفْعِلَانْ",
+}
 
 FT_MUTAFAILUN: FootSpec = {"LLHLH": "مُتَفَاعِلُنْ", "HHLH": "مُتْفَاعِلُنْ"}
 FT_KAMIL_END: FootSpec = {
@@ -131,6 +285,7 @@ FT_RAMAL_END: FootSpec = {
     "HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ",
     "HLH": "فَاعِلُنْ", "LLH": "فَعِلُنْ",
     "HLS": "فَاعِلَاتْ", "LLS": "فَعِلَاتْ", "HH": "فَعْلُنْ",
+    "HLHS": "فَاعِلَاتَانْ", "LLHS": "فَعِلَاتَانْ",
 }
 FT_MADID_END: FootSpec = {
     "HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ",
@@ -154,7 +309,10 @@ FT_MUNSARIH_END: FootSpec = {"HLLH": "مُفْتَعِلُنْ", "HHH": "مَف�
 
 FT_MUDARI_END: FootSpec = {"HLHH": "فَاعِ لَاتُنْ", "HLHL": "فَاعِ لَاتُ", "HLH": "فَاعِ لُنْ"}
 FT_MUQTADAB_END: FootSpec = {"HLLH": "مُفْتَعِلُنْ", "HHLH": "مُسْتَفْعِلُنْ", "LHLH": "مُتَفْعِلُنْ"}
-FT_MUJTATH_END: FootSpec = {"HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ", "HH": "فَالُنْ", "HLS": "فَاعِلَاتْ", "HLHL": "فَاعِلَاتُ"}
+FT_MUJTATH_END: FootSpec = {
+    "HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ",
+    "HHH": "فَالَاتُنْ(تشعيث)", "HH": "فَالُنْ", "HLS": "فَاعِلَاتْ", "HLHL": "فَاعِلَاتُ",
+}
 
 FT_MUTADARAK_FOOT: FootSpec = {"HLH": "فَاعِلُنْ", "LLH": "فَعِلُنْ", "HH": "فَعْلُنْ"}
 FT_MUTADARAK_END: FootSpec = {
@@ -162,7 +320,7 @@ FT_MUTADARAK_END: FootSpec = {
     "HLS": "فَاعِلَانْ", "LLS": "فَعِلَانْ", "HS": "فَعْلَانْ",
 }
 
-# Lattice Grammar Definition for all 16 Khalil meters:
+# Lattice Grammar Definition for all 16 Khalil meters (kept backward-compatible):
 # meter_id -> (arabic_name, list_of_variants_each_is_list_of_FootSpec)
 METER_LATTICE_GRAMMAR: Dict[str, Tuple[str, List[List[FootSpec]]]] = {
     "tawil": ("الطويل", [[FT_FAULUN_START, FT_MAFAILUN_HASHW, FT_FAULUN_HASHW, FT_TAWIL_END]]),
@@ -218,8 +376,8 @@ METER_LATTICE_GRAMMAR: Dict[str, Tuple[str, List[List[FootSpec]]]] = {
     "mutaqarib": (
         "المتقارب",
         [
-            [FT_FAULUN_HASHW, FT_FAULUN_HASHW, FT_FAULUN_HASHW, FT_FAULUN_END],
-            [FT_FAULUN_HASHW, FT_FAULUN_HASHW, FT_FAULUN_END],
+            [FT_FAULUN_START, FT_FAULUN_HASHW, FT_FAULUN_HASHW, FT_FAULUN_END],
+            [FT_FAULUN_START, FT_FAULUN_HASHW, FT_FAULUN_END],
         ],
     ),
     "mutadarak": (
@@ -229,6 +387,317 @@ METER_LATTICE_GRAMMAR: Dict[str, Tuple[str, List[List[FootSpec]]]] = {
             [FT_MUTADARAK_FOOT, FT_MUTADARAK_FOOT, FT_MUTADARAK_END],
         ],
     ),
+}
+
+
+@dataclass(frozen=True)
+class KhalilVariantRule:
+    """Classical Khalil (Arud, Darb) rules and canonical darb classes for one meter variant."""
+
+    name: str                                    # "tam" | "majzu"
+    arud_to_darbs: Dict[str, FrozenSet[str]]     # non-tasri' valid arud_pat -> allowed darb_pats
+    darb_classes: Dict[str, str]                 # darb_pat -> canonical darb class (for poem unity)
+
+    @property
+    def valid_aruds(self) -> FrozenSet[str]:
+        return frozenset(self.arud_to_darbs.keys())
+
+    @property
+    def valid_darbs(self) -> FrozenSet[str]:
+        return frozenset(self.darb_classes.keys())
+
+    def pair_ok(self, arud_pat: str, darb_pat: str, is_tasri: bool = False) -> bool:
+        if darb_pat not in self.darb_classes:
+            return False
+        allowed_darbs = self.arud_to_darbs.get(arud_pat)
+        if allowed_darbs is not None and darb_pat in allowed_darbs:
+            return True
+        if is_tasri and arud_pat in self.darb_classes:
+            # Under Tasri', the arud may adopt the darb's canonical class (usually identical pattern)
+            return self.darb_classes[arud_pat] == self.darb_classes[darb_pat]
+        return False
+
+
+def _p(pats: Sequence[str]) -> FrozenSet[str]:
+    return frozenset(pats)
+
+
+# Strict Khalil (Arud -> allowed Darbs) & canonical Darb-class mapping for every variant
+# of all 16 meters (indexed to match METER_LATTICE_GRAMMAR[meter][1]).
+KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
+    "tawil": [
+        KhalilVariantRule(
+            name="tam",
+            # Tawil has ONE mandatory maqbud arud (مَفَاعِلُنْ = LHLH) outside tasri',
+            # pairing with 3 classical darbs: sahih (LHHH), maqbud (LHLH), mahdhuf (LHH), plus maqsur (LHHS).
+            arud_to_darbs={"LHLH": _p(("LHHH", "LHLH", "LHH", "LHHS"))},
+            darb_classes={"LHHH": "sahih", "LHLH": "maqbud", "LHH": "mahdhuf", "LHHS": "maqsur"},
+        ),
+    ],
+    "madid": [
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                "HLHH": _p(("HLHH", "LLHH")),
+                "LLHH": _p(("HLHH", "LLHH")),
+                "HLH": _p(("HLH", "LLH", "HLS", "LLS", "HH")),
+                "LLH": _p(("HLH", "LLH", "HLS", "LLS", "HH")),
+            },
+            darb_classes={
+                "HLHH": "sahih", "LLHH": "sahih",
+                "HLH": "mahdhuf", "LLH": "mahdhuf",
+                "HLS": "maqsur", "LLS": "maqsur",
+                "HH": "abtar",
+            },
+        ),
+    ],
+    "basit": [
+        KhalilVariantRule(
+            name="tam",
+            # Basit tam has ONE mandatory makhbun arud (فَعِلُنْ = LLH) outside tasri',
+            # pairing with makhbun (LLH) or maqtu (HH / HS).
+            arud_to_darbs={"LLH": _p(("LLH", "HH", "HS"))},
+            darb_classes={"LLH": "makhbun", "HH": "maqtu", "HS": "maqtu_mudhayyal", "HLH": "sahih_tasri"},
+        ),
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                "HHLH": _p(("HHLH", "LHLH", "HHH", "HHLS")),
+                "LHLH": _p(("HHLH", "LHLH", "HHH", "HHLS")),
+                "HHH": _p(("HHH", "LHH")),
+                "LHH": _p(("LHH", "HHH")),
+            },
+            darb_classes={
+                "HHLH": "sahih", "LHLH": "sahih",
+                "HHH": "maqtu", "LHH": "mukhalla",
+                "HHLS": "mudhayyal",
+            },
+        ),
+    ],
+    "wafir": [
+        KhalilVariantRule(
+            name="tam",
+            arud_to_darbs={"LHH": _p(("LHH", "LHHS"))},
+            darb_classes={"LHH": "maqtuf", "LHHS": "maqtuf_mudhayyal"},
+        ),
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                "LHLLH": _p(("LHLLH", "LHHH")),
+                "LHHH": _p(("LHLLH", "LHHH")),
+            },
+            darb_classes={"LHLLH": "sahih", "LHHH": "sahih"},
+        ),
+    ],
+    "kamil": [
+        KhalilVariantRule(
+            name="tam",
+            arud_to_darbs={
+                "LLHLH": _p(("LLHLH", "HHLH", "LLHH", "HHH", "HH")),
+                "HHLH": _p(("LLHLH", "HHLH", "LLHH", "HHH", "HH")),
+                "LLH": _p(("LLH", "HH")),
+                "HH": _p(("LLH", "HH")),
+            },
+            darb_classes={
+                "LLHLH": "sahih", "HHLH": "sahih",
+                "LLHH": "maqtu", "HHH": "maqtu",
+                "LLH": "ahadhdh", "HH": "ahadhdh",
+                "LLHLS": "mudhayyal", "HHLS": "mudhayyal",
+            },
+        ),
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                "LLHLH": _p(("LLHLH", "HHLH", "LLHLHH", "HHLHH", "LLHLS", "HHLS", "LLHH", "HHH")),
+                "HHLH": _p(("LLHLH", "HHLH", "LLHLHH", "HHLHH", "LLHLS", "HHLS", "LLHH", "HHH")),
+            },
+            darb_classes={
+                "LLHLH": "sahih", "HHLH": "sahih",
+                "LLHLHH": "muraffal", "HHLHH": "muraffal",
+                "LLHLS": "mudhayyal", "HHLS": "mudhayyal",
+                "LLHH": "maqtu", "HHH": "maqtu",
+            },
+        ),
+    ],
+    "hazaj": [
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                "LHHH": _p(("LHHH", "LHH")),
+                "LHHL": _p(("LHHH", "LHH")),
+            },
+            darb_classes={"LHHH": "sahih", "LHH": "mahdhuf"},
+        ),
+    ],
+    "rajaz": [
+        KhalilVariantRule(
+            name="tam",
+            arud_to_darbs={
+                p: _p(("HHLH", "LHLH", "HLLH", "LLLH", "HHH", "LHH", "HHLS"))
+                for p in ("HHLH", "LHLH", "HLLH", "LLLH")
+            },
+            darb_classes={
+                "HHLH": "sahih", "LHLH": "sahih", "HLLH": "sahih", "LLLH": "sahih",
+                "HHH": "maqtu", "LHH": "maqtu",
+                "HHLS": "mudhayyal",
+            },
+        ),
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                p: _p(("HHLH", "LHLH", "HLLH", "LLLH", "HHH", "LHH", "HHLS"))
+                for p in ("HHLH", "LHLH", "HLLH", "LLLH")
+            },
+            darb_classes={
+                "HHLH": "sahih", "LHLH": "sahih", "HLLH": "sahih", "LLLH": "sahih",
+                "HHH": "maqtu", "LHH": "maqtu",
+                "HHLS": "mudhayyal",
+            },
+        ),
+    ],
+    "ramal": [
+        KhalilVariantRule(
+            name="tam",
+            # Ramal tam arud is mahdhuf (فَاعِلُنْ / فَعِلُنْ) outside tasri'
+            arud_to_darbs={
+                "HLH": _p(("HLHH", "LLHH", "HLH", "LLH", "HLS", "LLS")),
+                "LLH": _p(("HLHH", "LLHH", "HLH", "LLH", "HLS", "LLS")),
+            },
+            darb_classes={
+                "HLHH": "sahih", "LLHH": "sahih",
+                "HLH": "mahdhuf", "LLH": "mahdhuf",
+                "HLS": "maqsur", "LLS": "maqsur",
+            },
+        ),
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                "HLHH": _p(("HLHH", "LLHH", "HLH", "LLH", "HLS", "LLS", "HLHS", "LLHS")),
+                "LLHH": _p(("HLHH", "LLHH", "HLH", "LLH", "HLS", "LLS", "HLHS", "LLHS")),
+            },
+            darb_classes={
+                "HLHH": "sahih", "LLHH": "sahih",
+                "HLH": "mahdhuf", "LLH": "mahdhuf",
+                "HLS": "maqsur", "LLS": "maqsur",
+                "HLHS": "musabbagh", "LLHS": "musabbagh",
+            },
+        ),
+    ],
+    "sari": [
+        KhalilVariantRule(
+            name="tam",
+            arud_to_darbs={
+                "HLH": _p(("HLH", "HLS", "HH")),
+                "LLH": _p(("LLH", "LLS", "HH")),
+            },
+            darb_classes={
+                "HLH": "matwi_maksuf", "HLS": "matwi_mawquf",
+                "LLH": "makhbul_maksuf", "LLS": "makhbul_mawquf",
+                "HH": "aslam", "HS": "aslam_mudhayyal",
+            },
+        ),
+    ],
+    "munsarih": [
+        KhalilVariantRule(
+            name="tam",
+            arud_to_darbs={
+                "HLLH": _p(("HLLH", "HHH")),
+                "HHLH": _p(("HLLH", "HHH", "HHLH")),
+            },
+            darb_classes={"HLLH": "matwi", "HHH": "maqtu", "HHLH": "sahih"},
+        ),
+    ],
+    "khafif": [
+        KhalilVariantRule(
+            name="tam",
+            arud_to_darbs={
+                "HLHH": _p(("HLHH", "LLHH", "HHH", "HLH", "LLH", "HLS", "LLS")),
+                "LLHH": _p(("HLHH", "LLHH", "HHH", "HLH", "LLH", "HLS", "LLS")),
+                "HHH": _p(("HLHH", "LLHH", "HHH")),
+                "HLH": _p(("HLH", "LLH")),
+                "LLH": _p(("HLH", "LLH")),
+            },
+            darb_classes={
+                "HLHH": "sahih", "LLHH": "sahih", "HHH": "sahih",
+                "HLH": "mahdhuf", "LLH": "mahdhuf",
+                "HLS": "maqsur", "LLS": "maqsur",
+            },
+        ),
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                "HHLH": _p(("HHLH", "LHLH", "HLLH")),
+                "LHLH": _p(("HHLH", "LHLH", "HLLH")),
+            },
+            darb_classes={"HHLH": "sahih", "LHLH": "sahih", "HLLH": "sahih"},
+        ),
+    ],
+    "mudari": [
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={"HLHH": _p(("HLHH",))},
+            darb_classes={"HLHH": "sahih"},
+        ),
+    ],
+    "muqtadab": [
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={"HLLH": _p(("HLLH",))},
+            darb_classes={"HLLH": "matwi"},
+        ),
+    ],
+    "mujtath": [
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                "HLHH": _p(("HLHH", "LLHH", "HHH")),
+                "LLHH": _p(("HLHH", "LLHH", "HHH")),
+            },
+            darb_classes={"HLHH": "sahih", "LLHH": "sahih", "HHH": "sahih"},
+        ),
+    ],
+    "mutaqarib": [
+        KhalilVariantRule(
+            name="tam",
+            arud_to_darbs={
+                "LHH": _p(("LHH", "LHS", "LH", "H", "LHHS")),
+                "LHL": _p(("LHH", "LHS", "LH", "H", "LHHS")),
+                "LH": _p(("LHH", "LHS", "LH", "H")),
+            },
+            darb_classes={
+                "LHH": "sahih", "LHS": "maqsur", "LH": "mahdhuf", "H": "abtar", "LHHS": "mudhayyal",
+            },
+        ),
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={"LH": _p(("LH", "H"))},
+            darb_classes={"LH": "mahdhuf", "H": "abtar"},
+        ),
+    ],
+    "mutadarak": [
+        KhalilVariantRule(
+            name="tam",
+            arud_to_darbs={
+                p: _p(("HLH", "LLH", "HH", "HLS", "LLS", "HS"))
+                for p in ("HLH", "LLH", "HH")
+            },
+            darb_classes={
+                "HLH": "sahih_khabab", "LLH": "sahih_khabab", "HH": "sahih_khabab",
+                "HLS": "mudhayyal", "LLS": "mudhayyal", "HS": "mudhayyal",
+            },
+        ),
+        KhalilVariantRule(
+            name="majzu",
+            arud_to_darbs={
+                p: _p(("HLH", "LLH", "HH", "HLS", "LLS", "HS"))
+                for p in ("HLH", "LLH", "HH")
+            },
+            darb_classes={
+                "HLH": "sahih_khabab", "LLH": "sahih_khabab", "HH": "sahih_khabab",
+                "HLS": "mudhayyal", "LLS": "mudhayyal", "HS": "mudhayyal",
+            },
+        ),
+    ],
 }
 
 EVAL_METER_RANKING: List[str] = [
@@ -253,24 +722,84 @@ class EvalVerifyResult:
     ridf: Optional[str]
     min_edit_distance: int
     notes: List[str] = field(default_factory=list)
+    variant: Optional[str] = None
+    arud_tafila: Optional[str] = None
+    darb_tafila: Optional[str] = None
+    darb_class: Optional[str] = None
+    is_tasri: bool = False
+
+
+@dataclass
+class PoemVerifyResult:
+    """Full poem-level prosodic & qafiya verification report."""
+
+    valid: bool
+    meter: Optional[str]
+    meter_ar: Optional[str]
+    variant: Optional[str]
+    rawi: Optional[str]
+    rawi_haraka: Optional[str]
+    ridf: Optional[str]
+    darb_class: Optional[str]
+    darb_tafila: Optional[str]
+    num_bayts: int
+    valid_bayts: int
+    meter_consistent: bool
+    darb_consistent: bool
+    rawi_consistent: bool
+    iqwaa_detected: bool
+    sinad_ridf_detected: bool
+    itaa_detected: bool
+    ha_wasl_consistent: bool
+    bayt_results: List[EvalVerifyResult] = field(default_factory=list)
+    errors: List[str] = field(default_factory=list)
+
+
+def _norm_rhyme_word(word: str) -> str:
+    """Strip diacritics, punctuation, and one common prefix for itaa detection."""
+    w = DIAC_STRIP_RE.sub("", word).strip(PUNCT_STRIP)
+    for pref in ("وال", "فال", "بال", "كال", "ال", "و", "ف", "ب", "ل", "ك"):
+        if w.startswith(pref) and len(w) - len(pref) >= 2:
+            return w[len(pref):]
+    return w
+
+
+def _ends_with_ha_wasl(ajuz: str, rawi: Optional[str]) -> bool:
+    words = ajuz.strip().split()
+    if not words or not rawi:
+        return False
+    stripped = DIAC_STRIP_RE.sub("", words[-1]).strip(PUNCT_STRIP)
+    return (rawi != "ه") and (stripped.endswith("ه") or stripped.endswith("ها"))
 
 
 class EvalArudVerifier:
     """
     Independent Syllable-Phonology + DP Taf'ila-Lattice Arud Evaluator.
-    Used exclusively for clean evaluation (ArudBench-OOD) & anti-reward-hacking audit.
+    Enforces Khalil ibn Ahmad's classical rules across all 16 meters,
+    both at the single-bayt level (`evaluate_bayt`) and full-poem level (`evaluate_poem`).
     """
 
     def __init__(self) -> None:
         self._grammar = METER_LATTICE_GRAMMAR
-        # Pre-expand exact target weight sets per meter for fast DP distance computation
+        self._rules = KHALIL_VARIANT_RULES
+        # Pre-expand exact target weight sets per meter (and per role) for fast DP distance computation
         self._expanded_targets: Dict[str, List[str]] = {}
+        self._expanded_arud_targets: Dict[str, List[str]] = {}
         for m, (_, variants) in self._grammar.items():
             targets: List[str] = []
-            for foot_list in variants:
+            arud_targets: List[str] = []
+            rules = self._rules.get(m, [])
+            for v_idx, foot_list in enumerate(variants):
                 for combo in itertools.product(*(f.keys() for f in foot_list)):
                     targets.append("".join(combo))
+                if v_idx < len(rules):
+                    valid_aruds = rules[v_idx].valid_aruds
+                    arud_spec = {p: n for p, n in foot_list[-1].items() if p in valid_aruds}
+                    if arud_spec:
+                        for combo in itertools.product(*(f.keys() for f in foot_list[:-1]), arud_spec.keys()):
+                            arud_targets.append("".join(combo))
             self._expanded_targets[m] = targets
+            self._expanded_arud_targets[m] = arud_targets or targets
 
     @staticmethod
     def _segment_word_graphemes(word: str) -> List[Tuple[str, Set[str]]]:
@@ -307,10 +836,10 @@ class EvalArudVerifier:
         Convert vocalized Arabic hemistich into a stream of abstract phonological segments:
           'C' = consonant onset/coda
           'V' = short vowel nucleus
-          'M' = vowel lengthening / madd coda (equivalent in weight to C coda, droppable in hiatus!)
-        Returns up to 16 valid phonological readings (accounting for optional ha/mim ishba').
+          'M' = vowel lengthening / madd coda (equivalent in weight to C coda, droppable in hiatus)
+        Returns up to 16 valid phonological readings (accounting for optional pronoun-hā'/mīm ishba').
         """
-        clean = NON_AR_RE.sub(" ", text.strip())
+        clean = NON_AR_RE.sub(" ", text.replace(TATWEEL_CH, "").strip())
         words = [w for w in clean.split() if w]
         if not words:
             return [[]]
@@ -319,7 +848,8 @@ class EvalArudVerifier:
         stream: List[Tuple[Tuple[str, ...], ...]] = []
 
         for w_idx, raw_w in enumerate(words):
-            w = LEXICAL_PHONETIC_OVERRIDES.get(raw_w, raw_w)
+            raw_skel = DIAC_STRIP_RE.sub("", raw_w)
+            w = _expand_phonetic_word(raw_w)
             g = self._segment_word_graphemes(w)
             if not g:
                 continue
@@ -332,8 +862,14 @@ class EvalArudVerifier:
                     stream.pop()
                 elif stream[-1] == (("C", "V", "N_TAN"),):
                     stream[-1] = (("C", "V", "C", "V"),)
-                elif stream[-1] == (("C", "V"), ("C", "V", "M")):
+                elif len(stream[-1]) == 2 and ("C", "V") in stream[-1] and ("C", "V", "M") in stream[-1]:
                     stream[-1] = (("C", "V"),)
+
+            # Special classical rule for pronoun أَنَا: short أَنَ (L L) by default, optional أَنَا (L H)
+            if raw_skel == "أنا" and len(g) == 3 and g[2][0] == "ا" and not g[2][1]:
+                stream.append((("C", "V"),))
+                stream.append((("C", "V"), ("C", "V", "M")))
+                continue
 
             n = len(g)
             i = 0
@@ -366,12 +902,14 @@ class EvalArudVerifier:
                     i += 1
                     continue
 
-                # 2. Post-prefix hamzat wasl (وَ/فَ/بِ/كَ/لِ + ال / اسْ)
+                # 2. Post-prefix hamzat wasl: single (وَ/فَ/بِ/كَ/لِ + ال/اسْ) or stacked (وَبِالْ/فَبِالْ/وَكَالْ/أَبِالْ)
                 if (
-                    i == 1
-                    and ch in ("ا", "ٱ")
+                    ch in ("ا", "ٱ")
                     and not ds
-                    and prev_ch in ("و", "ف", "ب", "ك", "ل")
+                    and (
+                        (i == 1 and prev_ch in ("و", "ف", "ب", "ك", "ل", "أ"))
+                        or (i == 2 and g[0][0] in ("و", "ف", "أ") and prev_ch in ("ب", "ك", "ل"))
+                    )
                     and bool(prev_ds & {FATHA_CH, DAMMA_CH, KASRA_CH})
                 ):
                     if next_ch == "ل" and (
@@ -386,6 +924,8 @@ class EvalArudVerifier:
                     if next_ch == "ل" and SHADDA_CH in next_ds:
                         stream.append((("C",),))
                         stream.append((("C", "V"),))
+                        if DAGGER_CH in next_ds:
+                            stream.append((("M",),))
                         i += 2
                         continue
                     if SUKUN_CH in next_ds or SHADDA_CH in next_ds:
@@ -405,9 +945,11 @@ class EvalArudVerifier:
                         if TAN_F in prev_ds:
                             i += 1
                             continue
-                        if ch == "ا" and prev_ch == "و" and not prev_ds and i >= 2 and DAMMA_CH in g[i - 2][1]:
-                            i += 1
-                            continue
+                        # Silent alif-fariqa after plural waw: both ـُوا (كَتَبُوا) and ـَوْا (رَأَوْا/دَعَوْا)
+                        if ch == "ا" and prev_ch == "و" and i == n - 1:
+                            if (not prev_ds and i >= 2 and DAMMA_CH in g[i - 2][1]) or (SUKUN_CH in prev_ds):
+                                i += 1
+                                continue
                         stream.append((("M",),))
                         i += 1
                         continue
@@ -438,7 +980,7 @@ class EvalArudVerifier:
                 if SHADDA_CH in ds:
                     stream.append((("C",),))
                     if ds & {TAN_F, TAN_D, TAN_K}:
-                        stream.append((("C", "V", "C"),))
+                        stream.append((("C", "V", "N_TAN"),))
                     elif ds & {DAGGER_CH, SILA_W_CH, SILA_Y_CH}:
                         stream.append((("C", "V"),))
                         stream.append((("M",),))
@@ -468,15 +1010,24 @@ class EvalArudVerifier:
 
                 # 9. Short vowel
                 if ds & {FATHA_CH, DAMMA_CH, KASRA_CH}:
-                    # Optional ishba' on word-final ـهُ/ـهِ (or هُمُ/كُمُ) inside hemistich
+                    # Classical Khalil rule for إشباع هاء الضمير (pronoun hā' lengthening):
+                    # ONLY permitted when:
+                    #   (a) final ـهُ / ـهِ inside a hemistich,
+                    #   (b) NOT a root-hā' word (e.g. اللَّهِ, إِلَهِ, وَجْهِ), and
+                    #   (c) the immediately preceding segment is a SHORT VOWEL 'V' (متحرك),
+                    #       NEVER a sukun 'C' (عَلَيْهِ/مِنْهُ) or long madd 'M' (فِيهِ/اللَّاهِ).
+                    prev_is_short_vowel = bool(stream) and all(
+                        bool(opt) and opt[-1] == "V" for opt in stream[-1]
+                    )
                     if (
                         i == n - 1
                         and w_idx < len(words) - 1
                         and ch == "ه"
                         and bool(ds & {DAMMA_CH, KASRA_CH})
-                        and stream
+                        and prev_is_short_vowel
+                        and raw_skel not in ROOT_HA_SKELETONS
                     ):
-                        stream.append((("C", "V"), ("C", "V", "M")))
+                        stream.append((("C", "V", "M"), ("C", "V")))
                     elif (
                         i == n - 1
                         and w_idx < len(words) - 1
@@ -496,7 +1047,7 @@ class EvalArudVerifier:
         if lengthen_final_vowel and stream:
             if stream[-1] == (("C", "V"),):
                 stream[-1] = (("C", "V", "M"),)
-            elif stream[-1] == (("C", "V"), ("C", "V", "M")):
+            elif len(stream[-1]) == 2 and ("C", "V") in stream[-1] and ("C", "V", "M") in stream[-1]:
                 stream[-1] = (("C", "V", "M"),)
 
         # Limit branching to <= 4 positions (max 16 variants)
@@ -528,7 +1079,6 @@ class EvalArudVerifier:
         while i < n:
             if phonemes[i] == "C":
                 if i + 1 < n and phonemes[i + 1] == "V":
-                    # Found syllable nucleus CV; inspect trailing codas (M or C not followed by V)
                     codas = 0
                     j = i + 2
                     while j < n:
@@ -548,7 +1098,6 @@ class EvalArudVerifier:
                         weights.append("S")
                     i = j
                 else:
-                    # Stray consonant onset without vowel (rare); skip or attach to previous
                     if weights and weights[-1] == "L":
                         weights[-1] = "H"
                     elif weights and weights[-1] == "H":
@@ -576,6 +1125,41 @@ class EvalArudVerifier:
                 out.append(w)
         return out
 
+    def _parse_all_variant_matches(
+        self,
+        weight_str: str,
+        meter: str,
+    ) -> List[Tuple[int, List[str], List[str]]]:
+        """
+        Return all valid (variant_idx, tafail_names, foot_patterns) parses of `weight_str`
+        for `meter`, preserving distinct final-foot patterns per variant so strict (arud, darb)
+        matching can pick the exact Khalil pair.
+        """
+        _, variants = self._grammar[meter]
+        n = len(weight_str)
+        results: List[Tuple[int, List[str], List[str]]] = []
+        for v_idx, foot_specs in enumerate(variants):
+            k = len(foot_specs)
+            # DP over prefix hashw feet (0 .. k-1); keep first valid path per position
+            dp: List[Dict[int, Tuple[List[str], List[str]]]] = [{} for _ in range(k)]
+            dp[0][0] = ([], [])
+            for f_idx in range(k - 1):
+                f_spec = foot_specs[f_idx]
+                for pos, (names, pats) in dp[f_idx].items():
+                    for pat, name in f_spec.items():
+                        end = pos + len(pat)
+                        if end <= n and weight_str[pos:end] == pat and end not in dp[f_idx + 1]:
+                            dp[f_idx + 1][end] = (names + [name], pats + [pat])
+            # Final foot (arud or darb): collect EVERY valid final pattern reaching n
+            last_spec = foot_specs[k - 1]
+            seen_last: Set[str] = set()
+            for pos, (names, pats) in dp[k - 1].items():
+                rem = weight_str[pos:]
+                if rem in last_spec and rem not in seen_last:
+                    seen_last.add(rem)
+                    results.append((v_idx, names + [last_spec[rem]], pats + [rem]))
+        return results
+
     def parse_meter_lattice(
         self,
         weight_str: str,
@@ -586,23 +1170,41 @@ class EvalArudVerifier:
         Attempt to segment `weight_str` (over {L,H,S}) into the exact sequence of FootSpecs
         defined for `meter`. Returns list of Arabic Taf'ila names on exact match, else None.
         """
-        _, variants = self._grammar[meter]
-        n = len(weight_str)
-        for foot_specs in variants:
-            k = len(foot_specs)
-            # DP table: dp[foot_idx][pos] = list of matched taf'ila names reaching pos
-            dp: List[Dict[int, List[str]]] = [{} for _ in range(k + 1)]
-            dp[0][0] = []
-            for f_idx, f_spec in enumerate(foot_specs):
-                for pos, path in dp[f_idx].items():
-                    for pat, name in f_spec.items():
-                        end = pos + len(pat)
-                        if end <= n and weight_str[pos:end] == pat:
-                            if end not in dp[f_idx + 1]:
-                                dp[f_idx + 1][end] = path + [name]
-            if n in dp[k]:
-                return dp[k][n]
-        return None
+        matches = self._parse_all_variant_matches(weight_str, meter)
+        return matches[0][1] if matches else None
+
+    def is_valid_sadr(
+        self,
+        sadr: str,
+        meter: str,
+        *,
+        allow_tasri: bool = False,
+        variant: Optional[str] = None,
+        strict_arud: bool = True,
+    ) -> bool:
+        """Check whether a candidate sadr is a valid first hemistich for `meter`.
+
+        With `strict_arud=True` (default), requires the final foot to be a valid Khalil arud
+        for `meter` (or a valid darb if `allow_tasri=True` for an opening bayt), and optionally
+        locks the structural `variant` ("tam" / "majzu").
+        """
+        if meter not in self._grammar or not sadr or not sadr.strip():
+            return False
+        weights_list = self.syllabify_arabic_line(sadr, lengthen_final=True)
+        rules = self._rules.get(meter, [])
+        for sw in weights_list:
+            for v_idx, _, pats in self._parse_all_variant_matches(sw, meter):
+                rule = rules[v_idx] if v_idx < len(rules) else None
+                if variant is not None and rule is not None and rule.name != variant:
+                    continue
+                if not strict_arud or rule is None:
+                    return True
+                arud_pat = pats[-1]
+                if arud_pat in rule.valid_aruds:
+                    return True
+                if allow_tasri and arud_pat in rule.valid_darbs:
+                    return True
+        return False
 
     @staticmethod
     def _edit_distance(a: str, b: str) -> int:
@@ -619,14 +1221,21 @@ class EvalArudVerifier:
             prev = curr
         return prev[lb]
 
-    def closest_meter_distance(self, weight_str: str, meter: Optional[str] = None) -> int:
+    def closest_meter_distance(
+        self,
+        weight_str: str,
+        meter: Optional[str] = None,
+        *,
+        role: str = "any",
+    ) -> int:
         """Compute exact minimum syllable-weight edit distance to valid Khalil lattice."""
         if not weight_str:
             return 99
-        meters = [meter] if (meter and meter in self._expanded_targets) else list(self._expanded_targets.keys())
+        pool = self._expanded_arud_targets if role == "arud" else self._expanded_targets
+        meters = [meter] if (meter and meter in pool) else list(pool.keys())
         best = 99
         for m in meters:
-            for tgt in self._expanded_targets[m]:
+            for tgt in pool[m]:
                 if abs(len(tgt) - len(weight_str)) >= best:
                     continue
                 d = self._edit_distance(weight_str, tgt)
@@ -642,11 +1251,11 @@ class EvalArudVerifier:
         Classical Khalil Qafiya analyzer returning (rawi, haraka, ridf).
         Ridf is 'alif' if preceded by long ا, 'waw_ya' if preceded by long و/ي, else None.
         """
-        clean = NON_AR_RE.sub(" ", ajuz.strip())
+        clean = NON_AR_RE.sub(" ", ajuz.replace(TATWEEL_CH, "").strip())
         words = [w for w in clean.split() if w]
         if not words:
             return None, None, None
-        g = EvalArudVerifier._segment_word_graphemes(words[-1])
+        g = EvalArudVerifier._segment_word_graphemes(_canonicalize_word_diacritics(words[-1]))
         if not g:
             return None, None, None
 
@@ -681,7 +1290,7 @@ class EvalArudVerifier:
         elif c == "ه" and idx > 0 and (g[idx - 1][0] not in ("ا", "و", "ي") or SHADDA_CH in g[idx - 1][1]):
             idx -= 1
             c, ds = g[idx]
-        elif c == "ة" and idx > 0:
+        elif c == "ة" and idx > 0 and g[idx - 1][0] not in ("ا", "و", "ي"):
             idx -= 1
             c, ds = g[idx]
 
@@ -710,63 +1319,148 @@ class EvalArudVerifier:
 
         return c, haraka, ridf
 
+    def _match_hemistich_pair(
+        self,
+        meter: str,
+        s_weights: Sequence[str],
+        a_weights: Sequence[str],
+        *,
+        qafiya_matches: bool,
+        allow_tasri: bool,
+        strict_arud: bool,
+    ) -> Optional[Tuple[List[str], List[str], str, str, str, str, bool]]:
+        """
+        Match (sadr_weights, ajuz_weights) against `meter`.
+        Returns (sadr_tafail, ajuz_tafail, sw_used, aw_used, variant_name, darb_class, used_tasri).
+        """
+        rules = self._rules.get(meter, [])
+        s_parsed: List[Tuple[str, int, List[str], List[str]]] = []
+        for sw in s_weights:
+            for v_idx, names, pats in self._parse_all_variant_matches(sw, meter):
+                s_parsed.append((sw, v_idx, names, pats))
+        if not s_parsed:
+            return None
+
+        a_parsed: List[Tuple[str, int, List[str], List[str]]] = []
+        for aw in a_weights:
+            for v_idx, names, pats in self._parse_all_variant_matches(aw, meter):
+                a_parsed.append((aw, v_idx, names, pats))
+        if not a_parsed:
+            return None
+
+        if not strict_arud:
+            sw, sv, s_names, _ = s_parsed[0]
+            aw, av, a_names, a_pats = a_parsed[0]
+            rule = rules[av] if av < len(rules) else None
+            v_name = rule.name if rule else "tam"
+            d_cls = rule.darb_classes.get(a_pats[-1], a_pats[-1]) if rule else a_pats[-1]
+            return s_names, a_names, sw, aw, v_name, d_cls, False
+
+        # Pass 1: prefer standard non-tasri' Khalil (arud, darb) pair within the SAME variant
+        for sw, sv, s_names, s_pats in s_parsed:
+            if sv >= len(rules):
+                continue
+            rule = rules[sv]
+            arud_pat = s_pats[-1]
+            for aw, av, a_names, a_pats in a_parsed:
+                if av != sv:
+                    continue
+                darb_pat = a_pats[-1]
+                if rule.pair_ok(arud_pat, darb_pat, is_tasri=False):
+                    used_tasri = qafiya_matches and (arud_pat == darb_pat)
+                    d_cls = rule.darb_classes[darb_pat]
+                    return s_names, a_names, sw, aw, rule.name, d_cls, used_tasri
+
+        # Pass 2: if sadr & ajuz rhyme (genuine Tasri') and allow_tasri is enabled,
+        # permit the arud to adopt the darb's canonical pattern within the SAME variant.
+        if allow_tasri and qafiya_matches:
+            for sw, sv, s_names, s_pats in s_parsed:
+                if sv >= len(rules):
+                    continue
+                rule = rules[sv]
+                arud_pat = s_pats[-1]
+                for aw, av, a_names, a_pats in a_parsed:
+                    if av != sv:
+                        continue
+                    darb_pat = a_pats[-1]
+                    if rule.pair_ok(arud_pat, darb_pat, is_tasri=True):
+                        d_cls = rule.darb_classes[darb_pat]
+                        return s_names, a_names, sw, aw, rule.name, d_cls, True
+
+        return None
+
     def evaluate_bayt(
         self,
         sadr: str,
         ajuz: str,
         target_meter: Optional[str] = None,
+        *,
+        strict_arud: bool = True,
+        allow_tasri: bool = True,
     ) -> EvalVerifyResult:
-        """Independently evaluate a vocalized Arabic bayt via Syllable-DP Taf'ila Lattice."""
+        """Independently evaluate a vocalized Arabic bayt via Khalil Syllable-DP Taf'ila Lattice.
+
+        Args:
+            sadr: Vocalized first hemistich (الصدر).
+            ajuz: Vocalized second hemistich (العجز).
+            target_meter: Optional target meter ID (e.g. "tawil").
+            strict_arud: Enforce Khalil's valid (arud, darb) pairs and same-variant matching
+                between sadr and ajuz (default True). Set False only for legacy v2.5 compatibility.
+            allow_tasri: Allow Tasri' (التصريع) when sadr and ajuz share the exact qafiya
+                (default True; `evaluate_poem` sets False for bayts 2..N).
+        """
         notes: List[str] = []
-        is_tadwir = sadr.rstrip().endswith("ـ") or ajuz.lstrip().startswith("ـ")
+        is_tadwir = sadr.rstrip().endswith(TATWEEL_CH) or ajuz.lstrip().startswith(TATWEEL_CH)
+
+        s_rawi, s_haraka, s_ridf = self.analyze_qafiya(sadr)
+        rawi, haraka, ridf = self.analyze_qafiya(ajuz)
+        qafiya_matches = (
+            not is_tadwir
+            and rawi is not None
+            and s_rawi == rawi
+            and s_haraka == haraka
+            and s_ridf == ridf
+        )
 
         if is_tadwir:
-            s_clean = sadr.rstrip().rstrip("ـ")
-            a_clean = ajuz.lstrip().lstrip("ـ")
+            s_clean = sadr.rstrip().rstrip(TATWEEL_CH)
+            a_clean = ajuz.lstrip().lstrip(TATWEEL_CH)
             s_weights = self.syllabify_arabic_line(s_clean, lengthen_final=False)
             a_weights = self.syllabify_arabic_line(a_clean, lengthen_final=True)
         else:
             s_weights = self.syllabify_arabic_line(sadr, lengthen_final=True)
             a_weights = self.syllabify_arabic_line(ajuz, lengthen_final=True)
 
-        matched_map: Dict[str, Tuple[List[str], List[str], str, str]] = {}
+        matched_map: Dict[str, Tuple[List[str], List[str], str, str, str, str, bool]] = {}
 
         for m in EVAL_METER_RANKING:
-            s_parse = None
-            s_used = s_weights[0] if s_weights else ""
-            for sw in s_weights:
-                p = self.parse_meter_lattice(sw, m)
-                if p is not None:
-                    s_parse = p
-                    s_used = sw
-                    break
-            a_parse = None
-            a_used = a_weights[0] if a_weights else ""
-            for aw in a_weights:
-                p = self.parse_meter_lattice(aw, m)
-                if p is not None:
-                    a_parse = p
-                    a_used = aw
-                    break
-            if s_parse is not None and a_parse is not None:
-                matched_map[m] = (s_parse, a_parse, s_used, a_used)
+            hit = self._match_hemistich_pair(
+                m, s_weights, a_weights,
+                qafiya_matches=qafiya_matches,
+                allow_tasri=allow_tasri,
+                strict_arud=strict_arud,
+            )
+            if hit is not None:
+                matched_map[m] = hit
 
         # Handle tadwir boundary syllable sharing if direct split didn't match
         if is_tadwir and not matched_map:
-            # Concatenate phonemes directly across tadwir boundary, syllabify whole bayt, then split
-            s_clean = sadr.rstrip().rstrip("ـ")
-            a_clean = ajuz.lstrip().lstrip("ـ")
+            s_clean = sadr.rstrip().rstrip(TATWEEL_CH)
+            a_clean = ajuz.lstrip().lstrip(TATWEEL_CH)
             full_weights = self.syllabify_arabic_line(s_clean + a_clean, lengthen_final=True)
             for fw in full_weights:
                 for m in EVAL_METER_RANKING:
                     for cut in range(4, len(fw) - 3):
-                        sp = self.parse_meter_lattice(fw[:cut], m)
-                        if sp is not None:
-                            ap = self.parse_meter_lattice(fw[cut:], m)
-                            if ap is not None:
-                                matched_map[m] = (sp, ap, fw[:cut], fw[cut:])
-                                notes.append("tadwir_joined")
-                                break
+                        hit = self._match_hemistich_pair(
+                            m, [fw[:cut]], [fw[cut:]],
+                            qafiya_matches=False,
+                            allow_tasri=False,
+                            strict_arud=strict_arud,
+                        )
+                        if hit is not None:
+                            matched_map[m] = hit
+                            notes.append("tadwir_joined")
+                            break
                     if m in matched_map:
                         break
 
@@ -788,19 +1482,32 @@ class EvalArudVerifier:
 
         valid = bool(detected) if target_meter is None else (target_meter in matched_map)
 
+        variant: Optional[str] = None
+        darb_class: Optional[str] = None
+        used_tasri = False
         if detected:
-            s_taf, a_taf, sw_out, aw_out = matched_map[detected]
+            s_taf, a_taf, sw_out, aw_out, variant, darb_class, used_tasri = matched_map[detected]
             min_dist = 0
+            if used_tasri:
+                notes.append("tasri")
         else:
             s_taf, a_taf = [], []
             sw_out = s_weights[0] if s_weights else ""
             aw_out = a_weights[0] if a_weights else ""
+            # Check if hemistichs only failed due to illegal arud/darb or variant mismatch
+            if strict_arud and target_meter in self._grammar:
+                legacy_hit = self._match_hemistich_pair(
+                    target_meter, s_weights, a_weights,
+                    qafiya_matches=False, allow_tasri=False, strict_arud=False,
+                )
+                if legacy_hit is not None:
+                    notes.append("invalid_arud_or_variant_mismatch")
             min_dist = (
-                self.closest_meter_distance(sw_out, target_meter)
-                + self.closest_meter_distance(aw_out, target_meter)
+                self.closest_meter_distance(sw_out, target_meter, role="arud" if strict_arud else "any")
+                + self.closest_meter_distance(aw_out, target_meter, role="any")
             )
-
-        rawi, haraka, ridf = self.analyze_qafiya(ajuz)
+            if not valid and min_dist == 0:
+                min_dist = 1  # Ensure failed arud/variant rule never reports distance 0
 
         return EvalVerifyResult(
             valid=valid,
@@ -816,4 +1523,180 @@ class EvalArudVerifier:
             ridf=ridf,
             min_edit_distance=min_dist,
             notes=notes,
+            variant=variant,
+            arud_tafila=s_taf[-1] if s_taf else None,
+            darb_tafila=a_taf[-1] if a_taf else None,
+            darb_class=darb_class,
+            is_tasri=used_tasri,
         )
+
+    def evaluate_poem(
+        self,
+        bayts: Sequence[Tuple[str, str]],
+        target_meter: Optional[str] = None,
+        target_rawi: Optional[str] = None,
+        *,
+        strict_arud: bool = True,
+        allow_internal_tasri: bool = False,
+    ) -> PoemVerifyResult:
+        """Verify an entire multi-bayt poem under Khalil's poem-level constraints.
+
+        Enforces:
+          1. Every bayt passes `evaluate_bayt` (Tasri' allowed on bayt 1 by default).
+          2. Meter & structural variant (تام / مجزوء) unity across all bayts.
+          3. Darb-type unity (توحيد الضرب — e.g. never mixing مَفَاعِلُنْ with مَفَاعِيلُنْ in Tawil).
+          4. Rawi letter unity, no iqwaa (توحيد حركة الروي), no sinad al-ridf (توحيد الردف),
+             no itaa (عدم تكرار كلمة القافية), and consistent pronoun-hā' wasl.
+        """
+        if not bayts:
+            return PoemVerifyResult(
+                valid=False, meter=target_meter,
+                meter_ar=self._grammar[target_meter][0] if target_meter in self._grammar else None,
+                variant=None, rawi=target_rawi, rawi_haraka=None, ridf=None,
+                darb_class=None, darb_tafila=None, num_bayts=0, valid_bayts=0,
+                meter_consistent=False, darb_consistent=False, rawi_consistent=False,
+                iqwaa_detected=False, sinad_ridf_detected=False, itaa_detected=False,
+                ha_wasl_consistent=True, bayt_results=[], errors=["empty_poem"],
+            )
+
+        bayt_results: List[EvalVerifyResult] = []
+        errors: List[str] = []
+
+        # Bayt 1 establishes target meter (if auto), variant, darb_class, rawi, haraka, ridf, ha-wasl
+        first_res = self.evaluate_bayt(
+            bayts[0][0], bayts[0][1],
+            target_meter=target_meter,
+            strict_arud=strict_arud,
+            allow_tasri=True,
+        )
+        bayt_results.append(first_res)
+
+        poem_meter = target_meter or first_res.detected_meter
+        poem_variant = first_res.variant
+        poem_darb_class = first_res.darb_class
+        poem_darb_tafila = first_res.darb_tafila
+        poem_rawi = target_rawi or first_res.rawi
+        poem_haraka = first_res.rawi_haraka
+        poem_ridf = first_res.ridf
+        poem_ha_wasl = _ends_with_ha_wasl(bayts[0][1], poem_rawi)
+
+        if not first_res.valid:
+            errors.append(f"bayt_1: prosody invalid ({', '.join(first_res.notes) or 'meter_mismatch'})")
+        if target_rawi and first_res.rawi != target_rawi:
+            errors.append(f"bayt_1: rawi mismatch (got {first_res.rawi}, expected {target_rawi})")
+
+        used_rhymes: Set[str] = set()
+        first_ajuz_words = bayts[0][1].strip().split()
+        if first_ajuz_words:
+            used_rhymes.add(_norm_rhyme_word(first_ajuz_words[-1]))
+
+        meter_consistent = first_res.valid
+        darb_consistent = True
+        rawi_consistent = (target_rawi is None) or (first_res.rawi == target_rawi)
+        iqwaa_detected = False
+        sinad_ridf_detected = False
+        itaa_detected = False
+        ha_wasl_consistent = True
+
+        for idx, (sadr, ajuz) in enumerate(bayts[1:], start=2):
+            res = self.evaluate_bayt(
+                sadr, ajuz,
+                target_meter=poem_meter,
+                strict_arud=strict_arud,
+                allow_tasri=allow_internal_tasri,
+            )
+            bayt_results.append(res)
+
+            if not res.valid:
+                meter_consistent = False
+                errors.append(f"bayt_{idx}: prosody invalid ({', '.join(res.notes) or 'meter_mismatch'})")
+            else:
+                if poem_variant is None:
+                    poem_variant = res.variant
+                elif res.variant != poem_variant:
+                    meter_consistent = False
+                    errors.append(f"bayt_{idx}: variant mismatch ({res.variant} != {poem_variant})")
+
+                if poem_darb_class is None:
+                    poem_darb_class = res.darb_class
+                    poem_darb_tafila = res.darb_tafila
+                elif res.darb_class != poem_darb_class:
+                    darb_consistent = False
+                    errors.append(
+                        f"bayt_{idx}: darb mismatch ({res.darb_tafila}/{res.darb_class} "
+                        f"!= {poem_darb_tafila}/{poem_darb_class})"
+                    )
+
+            if poem_rawi is not None and res.rawi != poem_rawi:
+                rawi_consistent = False
+                errors.append(f"bayt_{idx}: rawi mismatch ({res.rawi} != {poem_rawi})")
+            if poem_haraka is not None and res.rawi_haraka != poem_haraka:
+                iqwaa_detected = True
+                errors.append(f"bayt_{idx}: iqwaa ({res.rawi_haraka} != {poem_haraka})")
+            if res.ridf != poem_ridf:
+                sinad_ridf_detected = True
+                errors.append(f"bayt_{idx}: sinad_ridf ({res.ridf} != {poem_ridf})")
+            if _ends_with_ha_wasl(ajuz, poem_rawi) != poem_ha_wasl:
+                ha_wasl_consistent = False
+                errors.append(f"bayt_{idx}: ha_wasl mismatch")
+
+            ajuz_words = ajuz.strip().split()
+            if ajuz_words:
+                rw = _norm_rhyme_word(ajuz_words[-1])
+                if rw and rw in used_rhymes:
+                    itaa_detected = True
+                    errors.append(f"bayt_{idx}: itaa (repeated rhyme '{rw}')")
+                if rw:
+                    used_rhymes.add(rw)
+
+        valid_bayts = sum(1 for r in bayt_results if r.valid)
+        poem_valid = (
+            valid_bayts == len(bayts)
+            and meter_consistent
+            and darb_consistent
+            and rawi_consistent
+            and not iqwaa_detected
+            and not sinad_ridf_detected
+            and not itaa_detected
+            and ha_wasl_consistent
+        )
+
+        return PoemVerifyResult(
+            valid=poem_valid,
+            meter=poem_meter,
+            meter_ar=self._grammar[poem_meter][0] if poem_meter in self._grammar else None,
+            variant=poem_variant,
+            rawi=poem_rawi,
+            rawi_haraka=poem_haraka,
+            ridf=poem_ridf,
+            darb_class=poem_darb_class,
+            darb_tafila=poem_darb_tafila,
+            num_bayts=len(bayts),
+            valid_bayts=valid_bayts,
+            meter_consistent=meter_consistent,
+            darb_consistent=darb_consistent,
+            rawi_consistent=rawi_consistent,
+            iqwaa_detected=iqwaa_detected,
+            sinad_ridf_detected=sinad_ridf_detected,
+            itaa_detected=itaa_detected,
+            ha_wasl_consistent=ha_wasl_consistent,
+            bayt_results=bayt_results,
+            errors=errors,
+        )
+
+
+# Friendly aliases used in the published package / documentation.
+ArudVerifier = EvalArudVerifier
+VerifyResult = EvalVerifyResult
+
+__all__ = [
+    "ArudVerifier",
+    "EvalArudVerifier",
+    "VerifyResult",
+    "EvalVerifyResult",
+    "PoemVerifyResult",
+    "KhalilVariantRule",
+    "METER_LATTICE_GRAMMAR",
+    "KHALIL_VARIANT_RULES",
+    "EVAL_METER_RANKING",
+]

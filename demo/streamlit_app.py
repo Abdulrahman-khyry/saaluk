@@ -633,8 +633,8 @@ tab_poetry, tab_chat, tab_base, tab_verify, tab_about = st.tabs(
 
 # ---------------- Poetry ----------------
 with tab_poetry:
-    st.caption("Branched search + independent prosody verifier + reranking, "
-               "with rhyme filters (iqwaa / itaa / ha-wasl).")
+    st.caption("Branched search + independent Khalil prosody verifier + reranking, "
+               "with strict arud/darb rules and poem filters (darb unity / iqwaa / sinad al-ridf / itaa / ha-wasl).")
     c1, c2, c3 = st.columns(3)
     meter = c1.selectbox("Meter (البحر)", METERS, format_func=GEN_METER_LABEL.get)
     rawi = c2.selectbox("Rhyme letter (الروي)", RAWIS)
@@ -741,47 +741,155 @@ with tab_base:
 
 # ---------------- Verifier (no weights) ----------------
 with tab_verify:
-    st.caption("Independent arud verifier — no model weights are loaded. Enter a fully vocalized verse.")
-    sadr = st.text_input("First hemistich (الصدر)", "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ",
-                         max_chars=MAX_HEMISTICH_CHARS)
-    ajuz = st.text_input("Second hemistich (العجز)", "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي",
-                         max_chars=MAX_HEMISTICH_CHARS)
+    st.caption("Independent Khalil arud verifier (all 16 meters, strict arud/darb & poem-level darb unity) — no model weights are loaded.")
+    verify_mode = st.radio(
+        "Verification mode",
+        ["Single verse (بيت واحد)", "Full poem (قصيدة كاملة)"],
+        horizontal=True,
+    )
     target = st.selectbox("Target meter", ["auto"] + VERIFY_METERS,
                           format_func=lambda m: "Auto-detect" if m == "auto" else VERIFY_LABEL[m])
-    if st.button("Verify", type="primary") and sadr.strip() and ajuz.strip():
-        allowed, wait_s = _check_rate_limit("verify", VERIFY_RATE_LIMIT, VERIFY_RATE_WINDOW_S)
-        if not allowed:
-            st.warning(f"Rate limit reached ({VERIFY_RATE_LIMIT} checks per minute). Please wait {wait_s} s.")
-        else:
-            t0 = time.perf_counter()
-            r = get_verifier().evaluate_bayt(sadr.strip()[:MAX_HEMISTICH_CHARS], ajuz.strip()[:MAX_HEMISTICH_CHARS],
-                                             target_meter=None if target == "auto" else target)
-            ms = (time.perf_counter() - t0) * 1000
-            detected = VERIFY_LABEL.get(r.detected_meter, "none")
-            log_usage(
-                "verify",
-                sadr=sadr.strip()[:MAX_HEMISTICH_CHARS],
-                ajuz=ajuz.strip()[:MAX_HEMISTICH_CHARS],
-                target_meter=target,
-                valid=bool(r.valid),
-                detected_meter=r.detected_meter,
-                rawi=r.rawi,
-                rawi_haraka=r.rawi_haraka,
-                min_edit_distance=r.min_edit_distance,
-                elapsed_ms=round(ms, 2),
-            )
-            (st.success if r.valid else st.error)(
-                f"{'Valid' if r.valid else 'Not valid'} · detected meter: {detected} · {ms:.1f} ms")
-            st.json({
-                "first_hemistich_tafail": " | ".join(r.sadr_tafail),
-                "second_hemistich_tafail": " | ".join(r.ajuz_tafail),
-                "first_hemistich_weights": r.sadr_weights,
-                "second_hemistich_weights": r.ajuz_weights,
-                "rawi": r.rawi, "rawi_haraka": r.rawi_haraka,
-                "all_matched_meters": r.all_matched_meters,
-                "min_edit_distance": r.min_edit_distance,
-                "notes": r.notes,
-            })
+
+    if verify_mode.startswith("Single"):
+        sadr = st.text_input("First hemistich (الصدر)", "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ",
+                             max_chars=MAX_HEMISTICH_CHARS)
+        ajuz = st.text_input("Second hemistich (العجز)", "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي",
+                             max_chars=MAX_HEMISTICH_CHARS)
+        if st.button("Verify", type="primary") and sadr.strip() and ajuz.strip():
+            allowed, wait_s = _check_rate_limit("verify", VERIFY_RATE_LIMIT, VERIFY_RATE_WINDOW_S)
+            if not allowed:
+                st.warning(f"Rate limit reached ({VERIFY_RATE_LIMIT} checks per minute). Please wait {wait_s} s.")
+            else:
+                t0 = time.perf_counter()
+                r = get_verifier().evaluate_bayt(
+                    sadr.strip()[:MAX_HEMISTICH_CHARS],
+                    ajuz.strip()[:MAX_HEMISTICH_CHARS],
+                    target_meter=None if target == "auto" else target,
+                )
+                ms = (time.perf_counter() - t0) * 1000
+                detected = VERIFY_LABEL.get(r.detected_meter, "none")
+                log_usage(
+                    "verify",
+                    sadr=sadr.strip()[:MAX_HEMISTICH_CHARS],
+                    ajuz=ajuz.strip()[:MAX_HEMISTICH_CHARS],
+                    target_meter=target,
+                    valid=bool(r.valid),
+                    detected_meter=r.detected_meter,
+                    rawi=r.rawi,
+                    rawi_haraka=r.rawi_haraka,
+                    min_edit_distance=r.min_edit_distance,
+                    elapsed_ms=round(ms, 2),
+                )
+                (st.success if r.valid else st.error)(
+                    f"{'Valid' if r.valid else 'Not valid'} · detected meter: {detected} · {ms:.1f} ms")
+                st.json({
+                    "valid": r.valid,
+                    "detected_meter": r.detected_meter,
+                    "variant": r.variant,
+                    "arud": r.arud_tafila,
+                    "darb": r.darb_tafila,
+                    "darb_class": r.darb_class,
+                    "tasri": r.is_tasri,
+                    "first_hemistich_tafail": " | ".join(r.sadr_tafail),
+                    "second_hemistich_tafail": " | ".join(r.ajuz_tafail),
+                    "first_hemistich_weights": r.sadr_weights,
+                    "second_hemistich_weights": r.ajuz_weights,
+                    "rawi": r.rawi, "rawi_haraka": r.rawi_haraka, "ridf": r.ridf,
+                    "all_matched_meters": r.all_matched_meters,
+                    "min_edit_distance": r.min_edit_distance,
+                    "notes": r.notes,
+                })
+    else:
+        default_poem = (
+            "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ  بِسِقْطِ اللِّوَى بَيْنَ الدَّخُولِ فَحَوْمَلِ\n"
+            "فَتُوضِحَ فَالْمِقْرَاةِ لَمْ يَعْفُ رَسْمُهَا  لِمَا نَسَجَتْهَا مِنْ جَنُوبٍ وَشَمْأَلِ"
+        )
+        poem_txt = st.text_area(
+            "Enter one verse per line (separate sadr and ajuz with two spaces, `*`, `|`, or `//`)",
+            default_poem,
+            height=160,
+            max_chars=MAX_HEMISTICH_CHARS * 2 * 16,
+        )
+        if st.button("Verify poem", type="primary") and poem_txt.strip():
+            allowed, wait_s = _check_rate_limit("verify", VERIFY_RATE_LIMIT, VERIFY_RATE_WINDOW_S)
+            if not allowed:
+                st.warning(f"Rate limit reached ({VERIFY_RATE_LIMIT} checks per minute). Please wait {wait_s} s.")
+            else:
+                parsed_bayts = []
+                bad_lines = []
+                for idx, raw_line in enumerate(poem_txt.splitlines(), start=1):
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    parts = re.split(r"\s{2,}|\s*(?:\*|\||//|\t)\s*", line, maxsplit=1)
+                    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+                        parsed_bayts.append((parts[0].strip()[:MAX_HEMISTICH_CHARS], parts[1].strip()[:MAX_HEMISTICH_CHARS]))
+                    else:
+                        bad_lines.append(idx)
+                if bad_lines:
+                    st.warning(f"Skipped line(s) without sadr/ajuz separator: {bad_lines}")
+                if not parsed_bayts:
+                    st.error("Please enter at least one verse with sadr and ajuz separated by two spaces, `*`, `|`, or `//`.")
+                else:
+                    t0 = time.perf_counter()
+                    pr = get_verifier().evaluate_poem(
+                        parsed_bayts[:16],
+                        target_meter=None if target == "auto" else target,
+                    )
+                    ms = (time.perf_counter() - t0) * 1000
+                    detected = VERIFY_LABEL.get(pr.meter, "none")
+                    log_usage(
+                        "verify",
+                        sadr=parsed_bayts[0][0],
+                        ajuz=parsed_bayts[0][1],
+                        target_meter=target,
+                        valid=bool(pr.valid),
+                        detected_meter=pr.meter,
+                        rawi=pr.rawi,
+                        rawi_haraka=pr.rawi_haraka,
+                        min_edit_distance=0 if pr.valid else 1,
+                        elapsed_ms=round(ms, 2),
+                        poem_bayts=pr.num_bayts,
+                        poem_errors=pr.errors[:5],
+                    )
+                    (st.success if pr.valid else st.error)(
+                        f"{'Valid poem' if pr.valid else 'Poem has prosody/rhyme issues'} · "
+                        f"{pr.valid_bayts}/{pr.num_bayts} valid bayts · meter: {detected} · "
+                        f"darb: {pr.darb_tafila or '-'} ({pr.darb_class or '-'}) · {ms:.1f} ms"
+                    )
+                    if pr.errors:
+                        st.error("Issues:\n" + "\n".join(f"- {e}" for e in pr.errors))
+                    st.json({
+                        "valid": pr.valid,
+                        "meter": pr.meter,
+                        "variant": pr.variant,
+                        "darb_tafila": pr.darb_tafila,
+                        "darb_class": pr.darb_class,
+                        "rawi": pr.rawi,
+                        "rawi_haraka": pr.rawi_haraka,
+                        "ridf": pr.ridf,
+                        "meter_consistent": pr.meter_consistent,
+                        "darb_consistent": pr.darb_consistent,
+                        "rawi_consistent": pr.rawi_consistent,
+                        "iqwaa_detected": pr.iqwaa_detected,
+                        "sinad_ridf_detected": pr.sinad_ridf_detected,
+                        "itaa_detected": pr.itaa_detected,
+                        "ha_wasl_consistent": pr.ha_wasl_consistent,
+                        "bayts": [
+                            {
+                                "bayt": i + 1,
+                                "valid": br.valid,
+                                "arud": br.arud_tafila,
+                                "darb": br.darb_tafila,
+                                "darb_class": br.darb_class,
+                                "tasri": br.is_tasri,
+                                "sadr_tafail": " | ".join(br.sadr_tafail),
+                                "ajuz_tafail": " | ".join(br.ajuz_tafail),
+                                "notes": br.notes,
+                            }
+                            for i, br in enumerate(pr.bayt_results)
+                        ],
+                    })
 
 # ---------------- About ----------------
 with tab_about:

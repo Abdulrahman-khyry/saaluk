@@ -1,4 +1,4 @@
-"""Checksums and post-hoc verifier checks for saved branched results."""
+"""Checksums and post-hoc verifier checks for saved v2.5 branched results."""
 
 from __future__ import annotations
 
@@ -29,19 +29,39 @@ def test_branched_results_checksum_and_counts():
 
 
 def test_branched_results_reverify_with_arud_verifier():
+    """Audit the frozen v2.5 snapshot under the hardened Khalil verifier.
+
+    The historical v2.5 JSON artifact is immutable (SHA-256 locked above).
+    After tightening the verifier for strict Khalil (arud, darb) pairs,
+    same-variant tam/majzu matching, classical اللَّه orthography, and
+    strict pronoun-hā' ishba' rules, 191/200 pass legacy lattice matching
+    (9 previously relied on illegal hā' ishba' after sukun/madd or unnormalized
+    اللَّه) and 115/200 pass strict Khalil arud/darb rules.
+    """
     data = json.loads(
         (RESULTS / "branched_results.json").read_text(encoding="utf-8")
     )
     verifier = ArudVerifier()
     checked = 0
+    legacy_valid = 0
+    strict_valid = 0
     for mode in ("lex", "none"):
         for item in data[mode]:
             parts = item["found"].split("  ")
             assert len(parts) == 2, (mode, item)
             sadr, ajuz = parts
-            res = verifier.evaluate_bayt(sadr, ajuz, target_meter=item["meter"])
-            assert res.valid, (mode, item)
-            assert res.detected_meter == item["meter"], (mode, item)
-            assert res.rawi == item["rawi"], (mode, item)
+            res_legacy = verifier.evaluate_bayt(
+                sadr, ajuz, target_meter=item["meter"], strict_arud=False
+            )
+            res_strict = verifier.evaluate_bayt(
+                sadr, ajuz, target_meter=item["meter"], strict_arud=True
+            )
+            assert res_legacy.rawi == item["rawi"], (mode, item)
+            if res_legacy.valid and res_legacy.detected_meter == item["meter"]:
+                legacy_valid += 1
+            if res_strict.valid and res_strict.detected_meter == item["meter"]:
+                strict_valid += 1
             checked += 1
     assert checked == 200
+    assert legacy_valid >= 190
+    assert strict_valid >= 115

@@ -58,12 +58,16 @@ class ArudBenchEvaluator:
         max_4grams: List[float] = []
         rawis_seen: List[str] = []
         harakas_seen: List[str] = []
+        darb_classes_seen: List[str] = []
         last_words: List[str] = []
         itaa_hits = 0
         wug_present = False
 
-        for sadr, ajuz in bayts:
-            ev = self.verifier.evaluate_bayt(sadr, ajuz, target_meter=tgt_meter)
+        for idx, (sadr, ajuz) in enumerate(bayts):
+            ev = self.verifier.evaluate_bayt(
+                sadr, ajuz, target_meter=tgt_meter,
+                strict_arud=True, allow_tasri=(idx == 0),
+            )
             audit = self.guard.audit_generated_bayt(sadr, ajuz)
 
             if audit["exact_verse_copy"]:
@@ -76,6 +80,8 @@ class ArudBenchEvaluator:
             rhyme_ok = (ev.rawi == tgt_rawi) and (tgt_haraka is None or ev.rawi_haraka == tgt_haraka)
             if meter_ok:
                 valid_meter_b += 1
+                if ev.darb_class:
+                    darb_classes_seen.append(ev.darb_class)
             if rhyme_ok:
                 valid_rhyme_b += 1
             if meter_ok and rhyme_ok and audit["is_novel"]:
@@ -97,10 +103,12 @@ class ArudBenchEvaluator:
                 wug_present = True
 
         iqwaa = len(set(harakas_seen)) > 1
+        darb_consistent = len(set(darb_classes_seen)) <= 1
         req_bayts = task.get("num_bayts", total_b)
         full_poem_ok = (
             total_b >= req_bayts
             and novel_valid_b == total_b
+            and darb_consistent
             and not iqwaa
             and itaa_hits == 0
             and (wug_word is None or wug_present)
@@ -118,6 +126,7 @@ class ArudBenchEvaluator:
             "exact_copy_bayts": exact_copies,
             "hemistich_copy_bayts": hemistich_copies,
             "mean_max_4gram_overlap": round(sum(max_4grams) / max(1, len(max_4grams)), 4),
+            "darb_consistent": darb_consistent,
             "iqwaa_detected": iqwaa,
             "itaa_hits": itaa_hits,
             "wug_present": wug_present if wug_word else None,

@@ -343,12 +343,20 @@ class ArabicChatEngine:
         """Structural guard: at least two words (no lexicon is bundled or used)."""
         return len(text.split()) >= 2
 
-    def _sadr_valid(self, sadr: str, meter: str) -> bool:
+    def _sadr_valid(
+        self,
+        sadr: str,
+        meter: str,
+        *,
+        allow_tasri: bool = False,
+        variant: Optional[str] = None,
+    ) -> bool:
         if len(sadr.split()) < 2 or "<|" in sadr:
             return False
         try:
-            syl = self.verifier.syllabify_arabic_line(sadr)
-            return self.verifier.closest_meter_distance("".join(syl), meter) == 0
+            return self.verifier.is_valid_sadr(
+                sadr, meter, allow_tasri=allow_tasri, variant=variant, strict_arud=True
+            )
         except Exception:
             return False
 
@@ -492,13 +500,18 @@ class ArabicChatEngine:
                   prev_words: set, prev_bayts: List[str],
                   used_rhymes: Optional[set] = None,
                   poem_haraka: Optional[str] = None,
-                  poem_ha_wasl: Optional[bool] = None) -> Optional[str]:
+                  poem_ha_wasl: Optional[bool] = None,
+                  poem_variant: Optional[str] = None,
+                  poem_darb_class: Optional[str] = None,
+                  poem_ridf: Optional[str] = None,
+                  enforce_ridf: bool = False) -> Optional[str]:
         dev = next(self.model.parameters()).device
         batch = 32 if dev.type == "cuda" else 16
         pids = self.tokenizer.encode(context).ids
         good, seen = [], set()
         if used_rhymes is None:
             used_rhymes = set()
+        allow_tasri = (len(prev_bayts) == 0)
         for _ in range(6):
             if len(good) >= 4 or self._cancel_event.is_set():
                 break
@@ -509,7 +522,7 @@ class ArabicChatEngine:
                 sadr = txt.split("  ")[0].split("\n")[0].strip()
                 if sadr in seen or not self._words_ok(sadr):
                     continue
-                if self._sadr_valid(sadr, cfg.meter):
+                if self._sadr_valid(sadr, cfg.meter, allow_tasri=allow_tasri, variant=poem_variant):
                     seen.add(sadr)
                     good.append(sadr)
                     if len(good) >= 4:
@@ -528,20 +541,31 @@ class ArabicChatEngine:
                         continue
                     if not self._words_ok(ajuz) or not self._split_ok(sadr, ajuz):
                         continue
-                    r = self.verifier.evaluate_bayt(sadr, ajuz, target_meter=cfg.meter)
+                    r = self.verifier.evaluate_bayt(
+                        sadr, ajuz, target_meter=cfg.meter,
+                        strict_arud=True, allow_tasri=allow_tasri,
+                    )
                     if not (r.valid and r.detected_meter == cfg.meter and r.rawi == cfg.rawi):
                         continue
-                    # --- Post-verifier hard filters (إيطاء / إقواء / هاء الوصل) ---
-                    # 1) إيطاء: never reuse the same rhyme word within one poem.
+                    # --- Post-verifier hard filters (توحيد الوزن والضرب / إيطاء / إقواء / سناد الردف / هاء الوصل) ---
+                    # 1) Same structural variant (tam vs majzu) & same darb class across the entire poem.
+                    if poem_variant is not None and r.variant != poem_variant:
+                        continue
+                    if poem_darb_class is not None and r.darb_class != poem_darb_class:
+                        continue
+                    # 2) إيطاء: never reuse the same rhyme word within one poem.
                     if self._rhyme_key(ajuz) in used_rhymes:
                         continue
-                    # 2) وإقواء: the rawi (majra) vowel must match every earlier bayt.
+                    # 3) إقواء: the rawi (majra) vowel must match every earlier bayt.
                     haraka = r.rawi_haraka
                     if haraka is None:
                         _, haraka, _ = self.verifier.analyze_qafiya(ajuz)
                     if poem_haraka is not None and haraka != poem_haraka:
                         continue
-                    # 3) Consistent use of pronoun hā' (ه) as wasl across the poem.
+                    # 4) سناد الردف: consistent ridf (alif / waw_ya / none) across the poem.
+                    if enforce_ridf and r.ridf != poem_ridf:
+                        continue
+                    # 5) Consistent use of pronoun hā' (ه) as wasl across the poem.
                     ends_ha = rhyme_ends_ha(ajuz, cfg.rawi)
                     if poem_ha_wasl is not None and ends_ha != poem_ha_wasl:
                         continue
@@ -869,6 +893,11 @@ class ArabicChatEngine:
                 used_rhymes: set = set()
                 poem_haraka: Optional[str] = None
                 poem_ha_wasl: Optional[bool] = None
+                poem_variant: Optional[str] = None
+                poem_darb_class: Optional[str] = None
+                poem_darb_tafila: Optional[str] = None
+                poem_ridf: Optional[str] = None
+                has_first_bayt = False
                 for _ in range(cfg.bayts):
                     if self._cancel_event.is_set():
                         break
@@ -878,17 +907,29 @@ class ArabicChatEngine:
                         used_rhymes=used_rhymes,
                         poem_haraka=poem_haraka,
                         poem_ha_wasl=poem_ha_wasl,
+                        poem_variant=poem_variant,
+                        poem_darb_class=poem_darb_class,
+                        poem_ridf=poem_ridf,
+                        enforce_ridf=has_first_bayt,
                     )
                     if bayt is None:
                         break
                     bayts.append(bayt)
-                    # Update poem-level rhyme guards from the accepted bayt.
-                    _, ajuz = bayt.split("  ", 1)
+                    # Update poem-level prosody & rhyme guards from the accepted bayt.
+                    sadr, ajuz = bayt.split("  ", 1)
                     used_rhymes.add(self._rhyme_key(ajuz))
                     if poem_ha_wasl is None:
                         poem_ha_wasl = rhyme_ends_ha(ajuz, cfg.rawi)
-                    if poem_haraka is None:
-                        _, poem_haraka, _ = self.verifier.analyze_qafiya(ajuz)
+                    if not has_first_bayt:
+                        ev1 = self.verifier.evaluate_bayt(
+                            sadr, ajuz, target_meter=cfg.meter, strict_arud=True, allow_tasri=True
+                        )
+                        poem_haraka = ev1.rawi_haraka
+                        poem_variant = ev1.variant
+                        poem_darb_class = ev1.darb_class
+                        poem_darb_tafila = ev1.darb_tafila
+                        poem_ridf = ev1.ridf
+                        has_first_bayt = True
                     prev_words |= {DIAC.sub("", w) for w in bayt.split()
                                    if len(DIAC.sub("", w)) > 2}
                     yield {"type": "token",
@@ -906,10 +947,13 @@ class ArabicChatEngine:
                     "matched_stop": None,
                     "meter": cfg.meter,
                     "rawi": cfg.rawi,
+                    "variant": poem_variant,
+                    "darb_class": poem_darb_class,
+                    "darb_tafila": poem_darb_tafila,
                     "bayts": len(bayts),
                     "rhyme_haraka": poem_haraka,
                     "used_rhymes": len(used_rhymes),
-                    "filters": {"iqwaa": True, "itaa": True},
+                    "filters": {"arud": True, "darb": True, "iqwaa": True, "sinad_ridf": True, "itaa": True},
                 }
             finally:
                 self.is_generating = False
