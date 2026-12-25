@@ -309,3 +309,76 @@ def test_khalil_scholarly_diagnostics_and_qafiya_anatomy(verifier):
     assert "low_vocalization" in unvoc.notes
     assert any("نسبة التشكيل" in d for d in unvoc.diagnosis)
 
+
+def test_audit_3491_five_khalil_hardening_fixes(verifier):
+    """Regression tests for the 5 subtle Khalil gaps uncovered in the 3,491-verse audit."""
+    # 1. Khafif: طيّ مُسْتَفْعِ لُنْ (HLLH) is forbidden because تَفْعِ is a watad mafruq
+    r_khafif = verifier.evaluate_bayt(
+        "عِنْدَ مَا أَنْزَلْتُهُ فِيكَ دَخِيلُ",
+        "وَتَرَكْتُ الزَّمَانَ فِيكَ انْتِمَاعًا",
+        target_meter="khafif",
+    )
+    assert r_khafif.valid is False
+
+    # 2. Qafiya: pronoun ه/ها after a SUKUN consonant -> ه itself is the rawi!
+    assert verifier.analyze_qafiya("بِالْمَعَالِي فَانْتَفَتْهُ")[0] == "ه"
+    assert verifier.analyze_qafiya("فَلَمْ تَعُقْهَا")[0] == "ه"
+    assert verifier.analyze_qafiya("لَمْ أُبَدِّدْهُ")[0] == "ه"
+    assert verifier.analyze_qafiya("غَدًا مُرْهْ")[0] == "ه"
+    # Positive control: ه after a voweled letter is still wasl
+    assert verifier.analyze_qafiya("عِرْضُهُ")[0] == "ض"
+    assert verifier.analyze_qafiya("شَوَاهِدُهَا")[0] == "د"
+
+    # 3. Corrupted diacritics + bare الرَّحْمَنْ expansion
+    r_alif_v = verifier.evaluate_bayt(
+        "مَا أَبْرَدَتْ أَمْثَالُهَا لَا تَعْتَلِي",
+        "وَلَا تَعِيبُ الرُّكْنَ وَالسَّفْلَاَلُ",
+        target_meter="rajaz",
+    )
+    assert r_alif_v.valid is False and "corrupted_diacritics" in r_alif_v.notes
+
+    r_suk_alif = verifier.evaluate_bayt(
+        "هُمُ الْفَتَيَاتُ بِالْأَحَايِينِ بَعْدَكُمْ",
+        "إِذَا سَاءَكُمْ رَبُّ الْعَلَاءِ مُحَرَّقْا",
+        target_meter="tawil",
+    )
+    assert r_suk_alif.valid is False and "corrupted_diacritics" in r_suk_alif.notes
+
+    r_rahman = verifier.evaluate_bayt(
+        "وَقَدْ نَابَ أَبِي الرَّحْمَنْ",
+        "وَقَدْ وَلَّى عَلَى قَيْعَهْ",
+        target_meter="hazaj",
+    )
+    assert r_rahman.valid is False
+
+    # 4. Dangling definite article (الْ / وَالْ) at end of non-tadwir sadr
+    r_al = verifier.evaluate_bayt(
+        "يَعْقِدُ الصَّالِحَاتِ وَاللَّوْمَ وَالْ",
+        "تَنْقُلُ النَّاسُ بِالْمَطَالِحِ وَاللَّسْ",
+        target_meter="khafif",
+    )
+    assert r_al.valid is False and "dangling_sadr_article" in r_al.notes
+
+    # 5. Heavy licenses blocked by default (Kamil HH arud, Hazaj qabd, opening thalm) + Kaff (فاعلاتُ) allowed in Ramal/Khafif
+    r_kamil_hh = verifier.evaluate_bayt(
+        "وَأَخُو الْقَبُولِ لِأَوَّلِ الْعَصْرِ",
+        "حَتَّى تُقَالَ الدَّهْرُ وَالطَّرْسُ",
+        target_meter="kamil",
+    )
+    assert r_kamil_hh.valid is False
+
+    r_hazaj_qabd = verifier.evaluate_bayt(
+        "أَقُولُ مِنْكَ مَا اسْتَرْشِدْ",
+        "وَمِنْ لَيْلَى وَمَا اسْتَعْدِدْ",
+        target_meter="hazaj",
+    )
+    assert r_hazaj_qabd.valid is False
+
+    r_ramal_kaff = verifier.evaluate_bayt(
+        "وَاسْتَقَامُوا وَاسْتَقَامُوا وَابْتَغَى",
+        "جَرَحًا فَالْقَوْمُ كُلُّهُمْ أَمَامُ",
+        target_meter="ramal",
+    )
+    assert r_ramal_kaff.valid is True
+
+

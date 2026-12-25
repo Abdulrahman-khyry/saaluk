@@ -366,7 +366,7 @@ class ArabicChatEngine:
         if not sw or not aw:
             return False
         last, first = DIAC.sub("", sw[-1]), DIAC.sub("", aw[0])
-        return not (last in ("ال", "و", "ف", "ب", "ل", "ك")
+        return not (last in ("ال", "وال", "فال", "بال", "كال", "لل", "ولل", "فلل", "و", "ف", "ب", "ل", "ك")
                     or len(last) == 1 or len(first) == 1)
 
     @staticmethod

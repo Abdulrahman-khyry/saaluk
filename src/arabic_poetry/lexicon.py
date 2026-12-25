@@ -56,7 +56,7 @@ def split_ok(sadr: str, ajuz: str) -> bool:
         return False
     last = strip_diacritics(sw[-1])
     first = strip_diacritics(aw[0])
-    if last in ("ال", "و", "ف", "ب", "ل", "ك") or len(last) == 1:
+    if last in ("ال", "وال", "فال", "بال", "كال", "لل", "ولل", "فلل", "و", "ف", "ب", "ل", "ك") or len(last) == 1:
         return False
     return len(first) != 1
 

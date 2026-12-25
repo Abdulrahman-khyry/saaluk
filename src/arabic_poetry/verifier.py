@@ -209,18 +209,86 @@ def _expand_phonetic_word(raw_w: str) -> str:
                 if rest.startswith(rh):
                     return pref + _canonicalize_word_diacritics("الرَّحْمَان") + rest[len(rh):]
 
-    # 3. Stem-level prefixes without clitics: لَكِنَّ+pronoun, إِلَه+suffix, السَّمَوَات
+    # 3. Stem-level prefixes without clitics: لَكِنَّ+pronoun, إِلَه+suffix, الرَّحْمَن, السَّمَوَات
     for lk in _LAKINNA_PREFIXES:
         if w.startswith(lk):
             return _canonicalize_word_diacritics("لَاكِنَّ") + w[len(lk):]
     for il in _ILAH_PREFIXES:
         if w.startswith(il):
             return il[:-1] + "اه" + w[len(il):]
+    for rh in _RAHMAN_PREFIXES:
+        if w.startswith(rh):
+            return _canonicalize_word_diacritics("الرَّحْمَان") + w[len(rh):]
     for sm in _SAMAWAT_PREFIXES:
         if w.startswith(sm):
             return sm[:-3] + "اوَات" + w[len(sm):]
 
     return w
+
+
+# Dangling definite articles / single-letter proclitics that cannot end a non-tadwir sadr
+DANGLING_SADR_ENDS: FrozenSet[str] = frozenset({
+    "ال", "وال", "فال", "بال", "كال", "لل", "ولل", "فلل",
+    "و", "ف", "ب", "ك", "ل",
+})
+
+
+def _detect_corrupted_diacritics(text: str) -> Optional[str]:
+    """Reject impossible Arabic vocalization (vowel on bare ا/ى, sukun+ا, consecutive sukuns, shadda+sukun)."""
+    clean = NON_AR_RE.sub(" ", text.replace(TATWEEL_CH, "").strip())
+    for raw_w in clean.split():
+        # Check conflicting diacritics on the same letter BEFORE canonicalization drops extras
+        cur_ch = ""
+        cur_ds: List[str] = []
+
+        def _check_letter(ch: str, ds: List[str]) -> Optional[str]:
+            if not ch:
+                return None
+            pvs = [d for d in ds if d in PRIMARY_VOWELS]
+            if len(set(pvs)) > 1:
+                return f"conflicting_vowels:{raw_w}"
+            if SHADDA_CH in ds and SUKUN_CH in ds:
+                return f"shadda_with_sukun:{raw_w}"
+            # Bare alif/alif-maqsura cannot carry fatha/damma/kasra/sukun/shadda (only tanwin-fath on اً)
+            if ch in ("ا", "ى") and (set(ds) & {FATHA_CH, DAMMA_CH, KASRA_CH, SUKUN_CH, SHADDA_CH}):
+                return f"vowel_on_bare_alif:{raw_w}"
+            return None
+
+        for c in raw_w:
+            if c in DIACS:
+                cur_ds.append(c)
+            elif c in LETTERS:
+                err = _check_letter(cur_ch, cur_ds)
+                if err:
+                    return err
+                cur_ch = c
+                cur_ds = []
+        err = _check_letter(cur_ch, cur_ds)
+        if err:
+            return err
+
+        # Check cross-letter impossible sequences (sukun + bare ا/ى except word-final ـَوْا, or double sukun inside word)
+        g = EvalArudVerifier._segment_word_graphemes(_canonicalize_word_diacritics(raw_w))
+        n = len(g)
+        for i in range(n - 1):
+            ch, ds = g[i]
+            nch, nds = g[i + 1]
+            if SUKUN_CH in ds and nch in ("ا", "ى") and not nds:
+                # Allow silent alif-fariqa at word end after ـَوْا (e.g. رَأَوْا, دَعَوْا)
+                if not (i + 1 == n - 1 and ch == "و" and nch == "ا"):
+                    return f"sukun_before_alif:{raw_w}"
+            if SUKUN_CH in ds and SUKUN_CH in nds and (i + 1 < n - 1):
+                return f"double_sukun_interior:{raw_w}"
+    return None
+
+
+def _has_dangling_sadr_end(sadr: str) -> bool:
+    """True if a non-tadwir sadr ends with a truncated article/proclitic (e.g., ال / وال / بال)."""
+    words = [w for w in NON_AR_RE.sub(" ", sadr.strip()).split() if w]
+    if not words:
+        return False
+    last_skel = DIAC_STRIP_RE.sub("", words[-1])
+    return last_skel in DANGLING_SADR_ENDS
 
 
 # =============================================================================
@@ -243,8 +311,9 @@ FT_FAULUN_END: FootSpec = {
 }
 
 FT_MAFAILUN_HASHW: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHLH": "مَفَاعِلُنْ", "LHHL": "مَفَاعِيلُ"}
+FT_HAZAJ_HASHW: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHHL": "مَفَاعِيلُ"}
 FT_TAWIL_END: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHLH": "مَفَاعِلُنْ", "LHH": "فَعُولُنْ", "LHS": "مَفَاعِيلْ"}
-FT_HAZAJ_END: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHH": "فَعُولُنْ", "LHHL": "مَفَاعِيلُ", "LHLH": "مَفَاعِلُنْ"}
+FT_HAZAJ_END: FootSpec = {"LHHH": "مَفَاعِيلُنْ", "LHH": "فَعُولُنْ", "LHHL": "مَفَاعِيلُ"}
 
 FT_MUFAALATUN: FootSpec = {"LHLLH": "مُفَاعَلَتُنْ", "LHHH": "مُفَاعَلْتُنْ"}
 FT_WAFIR_END: FootSpec = {"LHH": "فَعُولُنْ", "LHS": "فَعُولَانْ"}
@@ -292,7 +361,8 @@ FT_MADID_END: FootSpec = {
     "HLH": "فَاعِلُنْ", "LLH": "فَعِلُنْ",
     "HH": "فَعْلُنْ", "HLS": "فَاعِلَانْ", "LLS": "فَعِلَانْ", "HLHL": "فَاعِلَاتُ",
 }
-FT_KHAFIF_MID: FootSpec = {"HHLH": "مُسْتَفْعِ لُنْ", "LHLH": "مُتَفْعِ لُنْ", "HLLH": "مُسْتَعِ لُنْ"}
+# In Khafif & Mujtath, مُسْتَفْعِ لُنْ contains a separated watad (تَفْعِ), so طيّ (HLLH) is forbidden by Al-Khalil.
+FT_KHAFIF_MID: FootSpec = {"HHLH": "مُسْتَفْعِ لُنْ", "LHLH": "مُتَفْعِ لُنْ"}
 FT_KHAFIF_END: FootSpec = {
     "HLHH": "فَاعِلَاتُنْ", "LLHH": "فَعِلَاتُنْ",
     "HHH": "فَالَاتُنْ(تشعيث)", "HH": "فَالُنْ", "HLH": "فَاعِلُنْ", "LLH": "فَعِلُنْ",
@@ -346,7 +416,7 @@ METER_LATTICE_GRAMMAR: Dict[str, Tuple[str, List[List[FootSpec]]]] = {
             [FT_MUTAFAILUN, FT_KAMIL_MAJZU_END],
         ],
     ),
-    "hazaj": ("الهزج", [[FT_MAFAILUN_HASHW, FT_HAZAJ_END]]),
+    "hazaj": ("الهزج", [[FT_HAZAJ_HASHW, FT_HAZAJ_END]]),
     "rajaz": (
         "الرجز",
         [
@@ -357,8 +427,8 @@ METER_LATTICE_GRAMMAR: Dict[str, Tuple[str, List[List[FootSpec]]]] = {
     "ramal": (
         "الرمل",
         [
-            [FT_FAILATUN, FT_FAILATUN, FT_RAMAL_END],
-            [FT_FAILATUN, FT_RAMAL_END],
+            [FT_FAILATUN_KAF, FT_FAILATUN_KAF, FT_RAMAL_END],
+            [FT_FAILATUN_KAF, FT_RAMAL_END],
         ],
     ),
     "sari": ("السريع", [[FT_MUSTAFILUN, FT_MUSTAFILUN, FT_SARI_END]]),
@@ -366,8 +436,8 @@ METER_LATTICE_GRAMMAR: Dict[str, Tuple[str, List[List[FootSpec]]]] = {
     "khafif": (
         "الخفيف",
         [
-            [FT_FAILATUN, FT_KHAFIF_MID, FT_KHAFIF_END],
-            [FT_FAILATUN, FT_KHAFIF_MID],
+            [FT_FAILATUN_KAF, FT_KHAFIF_MID, FT_KHAFIF_END],
+            [FT_FAILATUN_KAF, FT_KHAFIF_MID],
         ],
     ),
     "mudari": ("المضارع", [[FT_MAFAILUN_HASHW, FT_MUDARI_END]]),
@@ -495,8 +565,8 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
             arud_to_darbs={
                 "LLHLH": _p(("LLHLH", "HHLH", "LLHH", "HHH", "HH")),
                 "HHLH": _p(("LLHLH", "HHLH", "LLHH", "HHH", "HH")),
+                # العروض الحذّاء (مُتَفَا = LLH) لا تُضمر قياساً خارج التصريع
                 "LLH": _p(("LLH", "HH")),
-                "HH": _p(("LLH", "HH")),
             },
             darb_classes={
                 "LLHLH": "sahih", "HHLH": "sahih",
@@ -626,10 +696,10 @@ KHALIL_VARIANT_RULES: Dict[str, List[KhalilVariantRule]] = {
         KhalilVariantRule(
             name="majzu",
             arud_to_darbs={
-                "HHLH": _p(("HHLH", "LHLH", "HLLH")),
-                "LHLH": _p(("HHLH", "LHLH", "HLLH")),
+                "HHLH": _p(("HHLH", "LHLH")),
+                "LHLH": _p(("HHLH", "LHLH")),
             },
-            darb_classes={"HHLH": "sahih", "LHLH": "sahih", "HLLH": "sahih"},
+            darb_classes={"HHLH": "sahih", "LHLH": "sahih"},
         ),
     ],
     "mudari": [
@@ -1345,19 +1415,27 @@ class EvalArudVerifier:
         allow_tasri: bool = False,
         variant: Optional[str] = None,
         strict_arud: bool = True,
+        allow_kharm: bool = False,
     ) -> bool:
         """Check whether a candidate sadr is a valid first hemistich for `meter`.
 
         With `strict_arud=True` (default), requires the final foot to be a valid Khalil arud
-        for `meter` (or a valid darb if `allow_tasri=True` for an opening bayt), and optionally
-        locks the structural `variant` ("tam" / "majzu").
+        for `meter` (or a valid darb if `allow_tasri=True` for an opening bayt), rejects corrupted
+        diacritics and dangling `الْ/وَالْ` endings, and optionally locks `variant` ("tam" / "majzu").
         """
         if meter not in self._grammar or not sadr or not sadr.strip():
             return False
+        if strict_arud:
+            if _detect_corrupted_diacritics(sadr) is not None:
+                return False
+            if not sadr.rstrip().endswith(TATWEEL_CH) and _has_dangling_sadr_end(sadr):
+                return False
         weights_list = self.syllabify_arabic_line(sadr, lengthen_final=True)
         rules = self._rules.get(meter, [])
         for sw in weights_list:
-            for v_idx, _, pats in self._parse_all_variant_matches(sw, meter):
+            for v_idx, names, pats in self._parse_all_variant_matches(sw, meter):
+                if strict_arud and not allow_kharm and names and "ثلم" in names[0]:
+                    continue
                 rule = rules[v_idx] if v_idx < len(rules) else None
                 if variant is not None and rule is not None and rule.name != variant:
                     continue
@@ -1427,6 +1505,17 @@ class EvalArudVerifier:
         haraka = "sukun"
 
         # Strip wasl letters (alif-fariqa ـُوا, final madd ا/ى/ي/و, or pronoun/pause ه/ة)
+        # Classical Khalil Qafiya law: pronoun hā' (ـه / ـها) is wasl ONLY when the preceding
+        # letter is voweled (متحرك); if preceded by sukun or madd (e.g. فَانْتَفَتْهُ, تَعُقْهَا, مُرْهْ),
+        # the ه itself IS the rawi!
+        def _prev_is_voweled(pos: int) -> bool:
+            if pos < 0:
+                return False
+            pc, pds = g[pos]
+            if pc in ("ا", "ى") and not pds:
+                return False
+            return bool(pds & {FATHA_CH, DAMMA_CH, KASRA_CH}) and (SUKUN_CH not in pds)
+
         c, ds = g[idx]
         if (
             c == "ا"
@@ -1451,15 +1540,15 @@ class EvalArudVerifier:
             idx -= 1
             c, ds = g[idx]
             haraka = "damma"
-        elif c == "ه" and idx > 0 and (g[idx - 1][0] not in ("ا", "و", "ي") or SHADDA_CH in g[idx - 1][1]):
+        elif c == "ه" and idx > 0 and _prev_is_voweled(idx - 1):
             idx -= 1
             c, ds = g[idx]
-        elif c == "ة" and idx > 0 and g[idx - 1][0] not in ("ا", "و", "ي"):
+        elif c == "ة" and idx > 0 and _prev_is_voweled(idx - 1):
             idx -= 1
             c, ds = g[idx]
 
-        # Handle ـهَا suffix
-        if c == "ه" and idx > 0 and g[-1][0] == "ا" and g[idx - 1][0] not in ("ا", "و", "ي"):
+        # Handle ـهَا suffix: strip ه only when the letter before ه is voweled (not تَعُقْهَا!)
+        if c == "ه" and idx > 0 and g[-1][0] == "ا" and _prev_is_voweled(idx - 1):
             idx -= 1
             c, ds = g[idx]
 
@@ -1761,6 +1850,7 @@ class EvalArudVerifier:
         qafiya_matches: bool,
         allow_tasri: bool,
         strict_arud: bool,
+        allow_kharm: bool = False,
     ) -> Optional[Tuple[List[str], List[str], str, str, str, str, bool]]:
         """
         Match (sadr_weights, ajuz_weights) against `meter`.
@@ -1793,13 +1883,14 @@ class EvalArudVerifier:
         for sw, sv, s_names, s_pats in s_parsed:
             if sv >= len(rules):
                 continue
+            if not allow_kharm and s_names and "ثلم" in s_names[0]:
+                continue
             rule = rules[sv]
             arud_pat = s_pats[-1]
             for aw, av, a_names, a_pats in a_parsed:
                 if av != sv:
                     continue
-                # Classical Khalil rule: kharm/thalm (فَعْلُنْ(ثلم)) is permitted ONLY at
-                # the opening foot of the sadr, NEVER at the start of the ajuz.
+                # Classical Khalil rule: kharm/thalm (فَعْلُنْ(ثلم)) is NEVER permitted at start of ajuz.
                 if a_names and "ثلم" in a_names[0]:
                     continue
                 darb_pat = a_pats[-1]
@@ -1813,6 +1904,8 @@ class EvalArudVerifier:
         if allow_tasri and qafiya_matches:
             for sw, sv, s_names, s_pats in s_parsed:
                 if sv >= len(rules):
+                    continue
+                if not allow_kharm and s_names and "ثلم" in s_names[0]:
                     continue
                 rule = rules[sv]
                 arud_pat = s_pats[-1]
@@ -1836,6 +1929,7 @@ class EvalArudVerifier:
         *,
         strict_arud: bool = True,
         allow_tasri: bool = True,
+        allow_kharm: bool = False,
     ) -> EvalVerifyResult:
         """Independently evaluate a vocalized Arabic bayt via Khalil Syllable-DP Taf'ila Lattice.
 
@@ -1843,10 +1937,13 @@ class EvalArudVerifier:
             sadr: Vocalized first hemistich (الصدر).
             ajuz: Vocalized second hemistich (العجز).
             target_meter: Optional target meter ID (e.g. "tawil").
-            strict_arud: Enforce Khalil's valid (arud, darb) pairs and same-variant matching
-                between sadr and ajuz (default True). Set False only for legacy v2.5 compatibility.
+            strict_arud: Enforce Khalil's valid (arud, darb) pairs, same-variant matching,
+                diacritic integrity, and non-dangling sadr endings (default True).
+                Set False only for legacy v2.5 compatibility.
             allow_tasri: Allow Tasri' (التصريع) when sadr and ajuz share the exact qafiya
                 (default True; `evaluate_poem` sets False for bayts 2..N).
+            allow_kharm: Allow archaic opening kharm/thalm (فَعْلُنْ at start of Tawil/Mutaqarib,
+                default False).
         """
         notes: List[str] = []
         is_tadwir = sadr.rstrip().endswith(TATWEEL_CH) or ajuz.lstrip().startswith(TATWEEL_CH)
@@ -1861,6 +1958,11 @@ class EvalArudVerifier:
             and s_ridf == ridf
         )
 
+        # Pre-check orthographic integrity & dangling definite article at end of sadr
+        corrupt_s = _detect_corrupted_diacritics(sadr) if strict_arud else None
+        corrupt_a = _detect_corrupted_diacritics(ajuz) if strict_arud else None
+        dangling_sadr = (strict_arud and not is_tadwir and _has_dangling_sadr_end(sadr))
+
         if is_tadwir:
             s_clean = sadr.rstrip().rstrip(TATWEEL_CH)
             a_clean = ajuz.lstrip().lstrip(TATWEEL_CH)
@@ -1872,41 +1974,44 @@ class EvalArudVerifier:
 
         matched_map: Dict[str, Tuple[List[str], List[str], str, str, str, str, bool]] = {}
 
-        for m in EVAL_METER_RANKING:
-            hit = self._match_hemistich_pair(
-                m, s_weights, a_weights,
-                qafiya_matches=qafiya_matches,
-                allow_tasri=allow_tasri,
-                strict_arud=strict_arud,
-            )
-            if hit is not None:
-                matched_map[m] = hit
+        if not (corrupt_s or corrupt_a or dangling_sadr):
+            for m in EVAL_METER_RANKING:
+                hit = self._match_hemistich_pair(
+                    m, s_weights, a_weights,
+                    qafiya_matches=qafiya_matches,
+                    allow_tasri=allow_tasri,
+                    strict_arud=strict_arud,
+                    allow_kharm=allow_kharm,
+                )
+                if hit is not None:
+                    matched_map[m] = hit
 
-        # Handle tadwir boundary syllable sharing if direct split didn't match
-        if is_tadwir and not matched_map:
-            s_clean = sadr.rstrip().rstrip(TATWEEL_CH)
-            a_clean = ajuz.lstrip().lstrip(TATWEEL_CH)
-            joined_candidates = [s_clean + a_clean, s_clean + " " + a_clean]
-            full_weights: List[str] = []
-            for jc in joined_candidates:
-                for fw in self.syllabify_arabic_line(jc, lengthen_final=True):
-                    if fw not in full_weights:
-                        full_weights.append(fw)
-            for fw in full_weights:
-                for m in EVAL_METER_RANKING:
-                    for cut in range(4, len(fw) - 3):
-                        hit = self._match_hemistich_pair(
-                            m, [fw[:cut]], [fw[cut:]],
-                            qafiya_matches=False,
-                            allow_tasri=False,
-                            strict_arud=strict_arud,
-                        )
-                        if hit is not None:
-                            matched_map[m] = hit
-                            notes.append("tadwir_joined")
+            # Handle tadwir boundary syllable sharing if direct split didn't match
+            if is_tadwir and not matched_map:
+                s_clean = sadr.rstrip().rstrip(TATWEEL_CH)
+                a_clean = ajuz.lstrip().lstrip(TATWEEL_CH)
+                joined_candidates = [s_clean + a_clean, s_clean + " " + a_clean]
+                full_weights: List[str] = []
+                for jc in joined_candidates:
+                    for fw in self.syllabify_arabic_line(jc, lengthen_final=True):
+                        if fw not in full_weights:
+                            full_weights.append(fw)
+                for fw in full_weights:
+                    for m in EVAL_METER_RANKING:
+                        for cut in range(4, len(fw) - 3):
+                            hit = self._match_hemistich_pair(
+                                m, [fw[:cut]], [fw[cut:]],
+                                qafiya_matches=False,
+                                allow_tasri=False,
+                                strict_arud=strict_arud,
+                                allow_kharm=allow_kharm,
+                            )
+                            if hit is not None:
+                                matched_map[m] = hit
+                                notes.append("tadwir_joined")
+                                break
+                        if m in matched_map:
                             break
-                    if m in matched_map:
-                        break
 
         # Disambiguate kamil vs rajaz using presence of LLHLH (مُتَفَاعِلُنْ)
         if "kamil" in matched_map and "rajaz" in matched_map:
@@ -1958,6 +2063,15 @@ class EvalArudVerifier:
                         best_d, best_m = dm, m
                 closest_meter = best_m
 
+            if corrupt_s or corrupt_a:
+                notes.append("corrupted_diacritics")
+                for lbl, ce in (("الصدر", corrupt_s), ("العجز", corrupt_a)):
+                    if ce:
+                        diagnosis.append(f"تشكيل فاسد/مستحيل في {lbl} ({ce}).")
+            if dangling_sadr:
+                notes.append("dangling_sadr_article")
+                diagnosis.append("بتر أداة التعريف أو حرف متصل (الْ / وَالْ) في نهاية الصدر بدون تدوير.")
+
             if voc_ratio < 0.45:
                 notes.append("low_vocalization")
                 diagnosis.append(
@@ -1965,8 +2079,8 @@ class EvalArudVerifier:
                 )
 
             # Check if hemistichs only failed due to illegal arud/darb or variant mismatch
-            arud_or_var_issue = False
-            if strict_arud and closest_meter in self._grammar:
+            arud_or_var_issue = bool(corrupt_s or corrupt_a or dangling_sadr)
+            if strict_arud and not arud_or_var_issue and closest_meter in self._grammar:
                 legacy_hit = self._match_hemistich_pair(
                     closest_meter, s_weights, a_weights,
                     qafiya_matches=False, allow_tasri=False, strict_arud=False,

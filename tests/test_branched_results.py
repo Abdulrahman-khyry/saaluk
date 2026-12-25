@@ -33,10 +33,10 @@ def test_branched_results_reverify_with_arud_verifier():
 
     The historical v2.5 JSON artifact is immutable (SHA-256 locked above).
     After tightening the verifier for strict Khalil (arud, darb) pairs,
-    same-variant tam/majzu matching, classical اللَّه orthography, and
-    strict pronoun-hā' ishba' rules, 191/200 pass legacy lattice matching
-    (9 previously relied on illegal hā' ishba' after sukun/madd or unnormalized
-    اللَّه) and 115/200 pass strict Khalil arud/darb rules.
+    same-variant tam/majzu matching, classical اللَّه / الرَّحْمَن orthography,
+    strict pronoun-hā' ishba' & rawi-after-sukun rules, Khafif/Hazaj/Kamil
+    classical zihaf bans, corrupted-diacritic checks, and dangling-article
+    guards, 178/200 pass legacy lattice matching and 111/200 pass strict Khalil rules.
     """
     data = json.loads(
         (RESULTS / "branched_results.json").read_text(encoding="utf-8")
@@ -63,5 +63,5 @@ def test_branched_results_reverify_with_arud_verifier():
                 strict_valid += 1
             checked += 1
     assert checked == 200
-    assert legacy_valid >= 190
-    assert strict_valid >= 115
+    assert legacy_valid >= 175
+    assert strict_valid >= 110
