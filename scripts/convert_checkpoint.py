@@ -50,10 +50,15 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def load_source_checkpoint(path: Path) -> dict:
+def load_source_checkpoint(path: Path, allow_unsafe_pickle: bool = False) -> dict:
     try:
         ckpt = torch.load(str(path), map_location="cpu", weights_only=True)
-    except Exception:
+    except Exception as exc:
+        if not allow_unsafe_pickle:
+            raise RuntimeError(
+                "Safe weights_only=True load failed. Re-run with --allow-unsafe-pickle "
+                "only if you fully trust this local checkpoint file."
+            ) from exc
         ckpt = torch.load(str(path), map_location="cpu", weights_only=False)
     if not isinstance(ckpt, dict) or "model" not in ckpt:
         raise ValueError("Expected a dict checkpoint with a 'model' state_dict.")
@@ -66,6 +71,11 @@ def main() -> int:
     ap.add_argument("--output-dir", required=True, help="Target Hugging Face model folder")
     ap.add_argument("--dtype", choices=["bf16", "fp32"], default="bf16")
     ap.add_argument("--skip-sha256", action="store_true", help="Skip hashing the ~510 MB source checkpoint")
+    ap.add_argument(
+        "--allow-unsafe-pickle",
+        action="store_true",
+        help="Allow pickle fallback (weights_only=False) for trusted legacy checkpoints",
+    )
     args = ap.parse_args()
 
     src = Path(args.checkpoint).expanduser().resolve()
@@ -74,7 +84,7 @@ def main() -> int:
     if not src.is_file():
         raise FileNotFoundError(src)
 
-    ckpt = load_source_checkpoint(src)
+    ckpt = load_source_checkpoint(src, allow_unsafe_pickle=args.allow_unsafe_pickle)
     raw_sd = ckpt["model"]
     state_dict = {k.removeprefix("_orig_mod."): v for k, v in raw_sd.items()}
     step = ckpt.get("step")

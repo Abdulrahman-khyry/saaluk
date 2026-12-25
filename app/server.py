@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import socket
 import threading
 from http import HTTPStatus
@@ -90,6 +91,28 @@ class LocalChatServer(ThreadingHTTPServer):
         super().__init__(server_address, ChatRequestHandler)
 
 
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+class _PayloadTooLargeError(ValueError):
+    pass
+
+
+def _is_public_mode() -> bool:
+    return os.environ.get("SAALUK_PUBLIC") == "1"
+
+
+def _extract_hostname(host_header: str) -> str:
+    h = (host_header or "").strip().lower()
+    if not h:
+        return ""
+    if h.startswith("["):
+        end = h.find("]")
+        return h[1:end] if end != -1 else ""
+    return h.split(":", 1)[0]
+
+
 class ChatRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -101,12 +124,47 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
     def srv(self) -> LocalChatServer:
         return self.server  # type: ignore[return-value]
 
+    def _send_security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+
+    def _validate_request_origin(self, require_same_origin: bool = False) -> bool:
+        """Prevent DNS rebinding (Host check) and cross-site POST CSRF (Origin / Sec-Fetch-Site)."""
+        host_hdr = self.headers.get("Host", "")
+        host_name = _extract_hostname(host_hdr)
+        public_mode = _is_public_mode()
+
+        if not public_mode and host_name not in _LOCAL_HOSTS:
+            self._send_json({"ok": False, "error": "Forbidden host"}, status=HTTPStatus.FORBIDDEN)
+            return False
+
+        if require_same_origin:
+            fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if fetch_site == "cross-site":
+                self._send_json({"ok": False, "error": "Cross-site request blocked"}, status=HTTPStatus.FORBIDDEN)
+                return False
+
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin:
+                parsed_origin = urlparse(origin)
+                origin_host = (parsed_origin.hostname or "").lower()
+                if public_mode:
+                    if parsed_origin.netloc.lower() != host_hdr.strip().lower():
+                        self._send_json({"ok": False, "error": "Cross-origin request blocked"}, status=HTTPStatus.FORBIDDEN)
+                        return False
+                elif origin_host not in _LOCAL_HOSTS:
+                    self._send_json({"ok": False, "error": "Cross-origin request blocked"}, status=HTTPStatus.FORBIDDEN)
+                    return False
+        return True
+
     def _send_json(self, payload: Dict[str, Any], status: int = HTTPStatus.OK) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -115,10 +173,13 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
-        if length <= 0 or length > 2 * 1024 * 1024:
+        if length <= 0:
             return {}
+        if length > _MAX_BODY_BYTES:
+            raise _PayloadTooLargeError("Request body exceeds maximum size")
         raw = self.rfile.read(length)
-        return json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else {}
 
     def _serve_static(self, rel_path: str) -> None:
         web_dir = self.srv.paths.web_dir.resolve()
@@ -151,23 +212,36 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self) -> None:
+        if not self._validate_request_origin(require_same_origin=False):
+            return
         parsed = urlparse(self.path)
         path = parsed.path
 
         if path == "/api/status":
             status = self.srv.engine.status()
             status["loading"] = self.srv.loading
-            status["detected_paths"] = {
-                "model_path": str(self.srv.paths.model_path) if self.srv.paths.model_path else "",
-                "tokenizer_path": str(self.srv.paths.tokenizer_path) if self.srv.paths.tokenizer_path else "",
-                "base_model_path": str(self.srv.paths.base_model_path) if self.srv.paths.base_model_path else "",
-                "chat_model_path": str(self.srv.paths.chat_model_path) if self.srv.paths.chat_model_path else "",
-                "model_dirs": [str(d) for d in self.srv.paths.model_dirs[:3]],
-            }
+            if _is_public_mode():
+                # Never leak local host filesystem paths in public deployments
+                if isinstance(status.get("model"), dict) and status["model"].get("model_path"):
+                    status["model"] = {**status["model"], "model_path": Path(status["model"]["model_path"]).name}
+                if isinstance(status.get("base"), dict) and status["base"].get("path"):
+                    status["base"] = {**status["base"], "path": Path(status["base"]["path"]).name}
+                if isinstance(status.get("chat"), dict) and status["chat"].get("path"):
+                    status["chat"] = {**status["chat"], "path": Path(status["chat"]["path"]).name}
+                status["detected_paths"] = {}
+            else:
+                status["detected_paths"] = {
+                    "model_path": str(self.srv.paths.model_path) if self.srv.paths.model_path else "",
+                    "tokenizer_path": str(self.srv.paths.tokenizer_path) if self.srv.paths.tokenizer_path else "",
+                    "base_model_path": str(self.srv.paths.base_model_path) if self.srv.paths.base_model_path else "",
+                    "chat_model_path": str(self.srv.paths.chat_model_path) if self.srv.paths.chat_model_path else "",
+                    "model_dirs": [str(d) for d in self.srv.paths.model_dirs[:3]],
+                }
             status["metadata"] = MODEL_LIMITS_METADATA
             self._send_json(status)
             return
@@ -179,12 +253,19 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
         self._serve_static(path)
 
     def do_POST(self) -> None:
+        if not self._validate_request_origin(require_same_origin=True):
+            return
         parsed = urlparse(self.path)
         path = parsed.path
 
         if path == "/api/stop":
             self.srv.engine.cancel_generation()
             self._send_json({"ok": True})
+            return
+
+        if path in ("/api/pick-file", "/api/load") and _is_public_mode():
+            # Public demo deployment: never let visitors pick files or reload weights.
+            self._send_json({"ok": False, "supported": False, "error": "disabled in public demo"}, status=HTTPStatus.FORBIDDEN)
             return
 
         if path == "/api/pick-file":
@@ -196,6 +277,8 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
                     return
                 chosen = self.srv.pick_file_cb(kind, str(self.srv.paths.app_root))
                 self._send_json({"supported": True, "path": chosen})
+            except _PayloadTooLargeError as exc:
+                self._send_json({"supported": False, "error": str(exc)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             except Exception as exc:
                 self._send_json({"supported": False, "error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return
@@ -203,6 +286,9 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/load":
             try:
                 body = self._read_json_body()
+            except _PayloadTooLargeError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                return
             except Exception as exc:
                 self._send_json({"ok": False, "error": f"JSON غير صالح: {exc}"}, status=HTTPStatus.BAD_REQUEST)
                 return
@@ -250,11 +336,16 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/chat/stream":
             try:
                 body = self._read_json_body()
+            except _PayloadTooLargeError as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                return
             except Exception as exc:
                 self._send_json({"error": f"طلب غير صالح: {exc}"}, status=HTTPStatus.BAD_REQUEST)
                 return
 
             message = str(body.get("message", "")).strip()
+            if _is_public_mode():
+                message = message[:500]
 
             if not self.srv.engine.is_ready:
                 self._send_json(
@@ -264,6 +355,8 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
                 return
 
             history = body.get("history") if isinstance(body.get("history"), list) else None
+            if _is_public_mode() and history:
+                history = history[-20:]
             cfg = GenerationConfig.from_dict(body.get("config"))
 
             self.send_response(HTTPStatus.OK)
@@ -271,6 +364,7 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "close")
             self.send_header("X-Accel-Buffering", "no")
+            self._send_security_headers()
             self.end_headers()
 
             try:

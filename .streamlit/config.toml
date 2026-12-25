@@ -1,0 +1,12 @@
+[browser]
+gatherUsageStats = false
+
+[client]
+showErrorDetails = "none"
+toolbarMode = "minimal"
+
+[server]
+enableCORS = true
+enableXsrfProtection = true
+maxUploadSize = 5
+maxMessageSize = 10

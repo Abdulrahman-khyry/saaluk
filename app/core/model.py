@@ -9,6 +9,7 @@ from __future__ import annotations
 import gc
 import json
 import math
+import os
 import struct
 import time
 from dataclasses import dataclass, field
@@ -335,8 +336,14 @@ def _infer_config_from_state_dict(
 def _torch_load_cpu(path: Path) -> Any:
     try:
         return torch.load(str(path), map_location="cpu", weights_only=True)
-    except TypeError:
-        return torch.load(str(path), map_location="cpu")
+    except TypeError as exc:
+        if os.environ.get("SAALUK_ALLOW_UNSAFE_PICKLE") == "1":
+            return torch.load(str(path), map_location="cpu")
+        raise RuntimeError(
+            "Installed PyTorch does not support weights_only=True. Upgrade PyTorch "
+            "or convert checkpoints to .safetensors (set SAALUK_ALLOW_UNSAFE_PICKLE=1 "
+            "only for trusted local checkpoints)."
+        ) from exc
 
 
 def _is_safetensors_file(path: Path) -> bool:

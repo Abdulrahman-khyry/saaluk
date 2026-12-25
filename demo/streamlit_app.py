@@ -15,15 +15,19 @@ import datetime as _dt
 import gc
 import hashlib
 import html
+import ipaddress
 import json
 import os
+import re
 import sys
 import threading
 import time
 import urllib.request
 import uuid
+from collections import deque
 from pathlib import Path
 from typing import Any, Dict, Generator, Optional
+from urllib.parse import urlparse
 
 import streamlit as st
 
@@ -53,7 +57,27 @@ MAX_HEMISTICH_CHARS = 150
 # ---- Usage telemetry (local JSONL + optional async Discord/JSON webhook; zero web admin UI) ----
 USAGE_LOG_DIR = Path(os.environ.get("SAALUK_LOG_DIR") or (Path(__file__).resolve().parent / "logs"))
 USAGE_LOG_FILE = USAGE_LOG_DIR / "usage_events.jsonl"
+MAX_LOG_BYTES = 20 * 1024 * 1024  # 20 MB per file (~60 MB max with 2 rotated backups)
+MAX_LOG_BACKUPS = 2
 _LOG_LOCK = threading.Lock()
+
+# ---- Abuse protection (per-client sliding-window rate limits + bounded webhook/queue) ----
+GEN_RATE_LIMIT = 10       # max heavy model generations per window per visitor
+GEN_RATE_WINDOW_S = 300   # 5 minutes
+VERIFY_RATE_LIMIT = 30    # max verifier checks per window per visitor
+VERIFY_RATE_WINDOW_S = 60 # 1 minute
+WEBHOOK_RATE_LIMIT = 20   # max outbound Discord/webhook posts per 60s globally
+WEBHOOK_RATE_WINDOW_S = 60
+MAX_PENDING_GENERATIONS = 2  # 1 running + at most 1 queued to prevent CPU/RAM exhaustion
+
+_RATE_LOCK = threading.Lock()
+_RATE_BUCKETS: Dict[str, deque[float]] = {}
+_WEBHOOK_SEM = threading.Semaphore(4)
+_WEBHOOK_RATE_LOCK = threading.Lock()
+_WEBHOOK_TIMESTAMPS: deque[float] = deque()
+_PATH_RE = re.compile(
+    r"(?:[A-Za-z]:\\(?:[^'\"<>\r\n:]*\\)?[^\s'\"<>\r\n]+|/(?:home|Users|mnt|mount|var|tmp|etc|opt|srv|root)/[^\s'\"<>\r\n]+)"
+)
 
 
 def _has_secrets_file() -> bool:
@@ -126,22 +150,23 @@ def _parse_device(ua: str) -> str:
     return f"{os_name} · {br}"
 
 
-def _is_private_ip(ip: str) -> bool:
-    if not ip:
-        return True
-    s = ip.strip()
-    if s in ("127.0.0.1", "::1", "localhost"):
-        return True
-    if s.startswith(("10.", "192.168.", "169.254.", "fc", "fd", "fe80:")):
-        return True
-    if s.startswith("172."):
-        try:
-            second = int(s.split(".")[1])
-            if 16 <= second <= 31:
-                return True
-        except Exception:
-            pass
-    return False
+def _parse_valid_ip(raw: str) -> Optional[ipaddress._BaseAddress]:
+    """Strictly parse an IPv4/IPv6 literal (rejects paths, queries, hostnames, CRLF)."""
+    s = (raw or "").strip()
+    if not s or len(s) > 45:
+        return None
+    try:
+        return ipaddress.ip_address(s)
+    except ValueError:
+        return None
+
+
+def _parse_global_ip(raw: str) -> str:
+    """Return canonical global public IP string, or '' for private/loopback/invalid input."""
+    ip = _parse_valid_ip(raw)
+    if ip is None or not ip.is_global:
+        return ""
+    return str(ip)
 
 
 def _pick_public_ip(hdrs: Dict[str, str]) -> str:
@@ -152,42 +177,49 @@ def _pick_public_ip(hdrs: Dict[str, str]) -> str:
         candidates.extend([p.strip() for p in hdrs["x-forwarded-for"].split(",") if p.strip()])
     if hdrs.get("x-real-ip"):
         candidates.append(hdrs["x-real-ip"].strip())
+    first_valid = ""
     for c in candidates:
-        if not _is_private_ip(c):
-            return c
-    return candidates[0] if candidates else ""
+        ip = _parse_valid_ip(c)
+        if ip is None:
+            continue
+        if ip.is_global:
+            return str(ip)
+        if not first_valid:
+            first_valid = str(ip)
+    return first_valid
 
 
 def _lookup_geo(raw_ip: str, ip_hash: str, fallback_cc: str = "") -> Dict[str, str]:
-    """Cached HTTPS background GeoIP lookup (never logs raw IP; 0ms impact on UI)."""
+    """Cached HTTPS background GeoIP lookup (strictly validated global IP only; never logs raw IP)."""
     if ip_hash:
         with _GEO_LOCK:
             if ip_hash in _GEO_CACHE:
                 return _GEO_CACHE[ip_hash]
     info = {"country_code": (fallback_cc or "").upper(), "country_name": "", "city": ""}
-    if raw_ip and not _is_private_ip(raw_ip):
+    safe_ip = _parse_global_ip(raw_ip)
+    if safe_ip:
         providers = [
-            f"https://get.geojs.io/v1/ip/geo/{raw_ip}.json",
-            f"https://ipwho.is/{raw_ip}",
+            f"https://get.geojs.io/v1/ip/geo/{safe_ip}.json",
+            f"https://ipwho.is/{safe_ip}",
         ]
         for url in providers:
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "saaluk-demo-logger/1.2"})
+                req = urllib.request.Request(url, headers={"User-Agent": "saaluk-demo-logger/1.3"})
                 with urllib.request.urlopen(req, timeout=3.0) as resp:
-                    j = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                    j = json.loads(resp.read(16_384).decode("utf-8", errors="ignore"))
                 if "geojs.io" in url:
                     cc = (j.get("country_code") or "").upper()
                     if cc and cc != "NIL":
                         info["country_code"] = cc
-                        info["country_name"] = j.get("country") or ""
-                        info["city"] = j.get("city") or ""
+                        info["country_name"] = str(j.get("country") or "")[:64]
+                        info["city"] = str(j.get("city") or "")[:64]
                         break
                 elif j.get("success", True):
                     cc = (j.get("country_code") or "").upper()
                     if cc:
                         info["country_code"] = cc
-                        info["country_name"] = j.get("country") or ""
-                        info["city"] = j.get("city") or ""
+                        info["country_name"] = str(j.get("country") or "")[:64]
+                        info["city"] = str(j.get("city") or "")[:64]
                         break
             except Exception:
                 continue
@@ -196,6 +228,71 @@ def _lookup_geo(raw_ip: str, ip_hash: str, fallback_cc: str = "") -> Dict[str, s
             if len(_GEO_CACHE) < 2000:
                 _GEO_CACHE[ip_hash] = info
     return info
+
+
+def _clean_inline(text: str, limit: int = 160) -> str:
+    """Strip backticks and control chars before embedding inside Discord inline code."""
+    return str(text or "").replace("`", "'").replace("\r", " ").replace("\n", " ").strip()[:limit]
+
+
+def _is_safe_webhook_url(url: str) -> bool:
+    """Allow only HTTPS webhooks pointing to non-local hosts."""
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
+        return False
+    ip = _parse_valid_ip(host)
+    if ip is not None and not ip.is_global:
+        return False
+    return True
+
+
+def _safe_error_message(msg: Any) -> str:
+    """Redact local filesystem paths before rendering errors to public visitors."""
+    s = str(msg or "An unexpected error occurred.")
+    s = _PATH_RE.sub("<path>", s)
+    return s[:300]
+
+
+def _check_rate_limit(bucket_kind: str, limit: int, window_s: int) -> tuple[bool, int]:
+    """Per-client in-memory sliding-window rate limiter keyed by ip_hash (fallback: sid)."""
+    meta, _ = _client_meta()
+    client_id = meta.get("ip_hash") or _get_session_id()
+    key = f"{bucket_kind}:{client_id}"
+    now = time.monotonic()
+    cutoff = now - window_s
+    with _RATE_LOCK:
+        if len(_RATE_BUCKETS) > 2000:
+            stale = [k for k, dq in _RATE_BUCKETS.items() if not dq or dq[-1] < cutoff]
+            for k in stale:
+                _RATE_BUCKETS.pop(k, None)
+        dq = _RATE_BUCKETS.setdefault(key, deque())
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        if len(dq) >= limit:
+            retry_after = max(1, int(window_s - (now - dq[0])) + 1)
+            return False, retry_after
+        dq.append(now)
+        return True, 0
+
+
+def _rotate_log_if_needed() -> None:
+    """Rotate usage_events.jsonl when it exceeds MAX_LOG_BYTES (caller holds _LOG_LOCK)."""
+    try:
+        if not USAGE_LOG_FILE.is_file() or USAGE_LOG_FILE.stat().st_size < MAX_LOG_BYTES:
+            return
+        for idx in range(MAX_LOG_BACKUPS, 0, -1):
+            src = USAGE_LOG_FILE if idx == 1 else USAGE_LOG_FILE.with_name(f"{USAGE_LOG_FILE.name}.{idx - 1}")
+            dst = USAGE_LOG_FILE.with_name(f"{USAGE_LOG_FILE.name}.{idx}")
+            if src.is_file():
+                os.replace(src, dst)
+    except Exception:
+        pass
 
 
 def _client_meta() -> tuple[Dict[str, str], str]:
@@ -269,16 +366,17 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
     elif ev == "visit":
         title = "👀 زيارة جديدة للموقع (New Visit)"
         color = 0x0EA5E9
-        ref = record.get("referer") or "مباشر (Direct)"
+        ref = _clean_inline(record.get("referer") or "مباشر (Direct)", 180)
         fields.append({"name": "تفاصيل الزيارة", "value": f"الرابط المحيل: `{ref}`", "inline": False})
     else:
         title = f"📌 حدث: {ev}"
         color = 0x64748B
         fields.append({"name": "التفاصيل", "value": json.dumps(d, ensure_ascii=False)[:1000], "inline": False})
 
-    fields.append({"name": "المصدر والموقع", "value": f"{location}\nالموقع: `{host}` · الجهاز: `{device}`", "inline": False})
+    fields.append({"name": "المصدر والموقع", "value": f"{location}\nالموقع: `{_clean_inline(host, 80)}` · الجهاز: `{_clean_inline(device, 60)}`", "inline": False})
 
     return {
+        "allowed_mentions": {"parse": []},
         "embeds": [
             {
                 "title": title,
@@ -292,29 +390,45 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
 
 
 def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
+    if not _is_safe_webhook_url(url):
+        return
+    now = time.monotonic()
+    with _WEBHOOK_RATE_LOCK:
+        cutoff = now - WEBHOOK_RATE_WINDOW_S
+        while _WEBHOOK_TIMESTAMPS and _WEBHOOK_TIMESTAMPS[0] <= cutoff:
+            _WEBHOOK_TIMESTAMPS.popleft()
+        if len(_WEBHOOK_TIMESTAMPS) >= WEBHOOK_RATE_LIMIT:
+            return
+        _WEBHOOK_TIMESTAMPS.append(now)
+    if not _WEBHOOK_SEM.acquire(blocking=False):
+        return
+
     def _post() -> None:
         try:
             geo = _lookup_geo(raw_ip, record.get("ip_hash", ""), record.get("country", ""))
-            if "discord.com/api/webhooks/" in url or "discordapp.com/api/webhooks/" in url:
+            parsed_host = (urlparse(url).hostname or "").lower()
+            if parsed_host in ("discord.com", "discordapp.com") and "/api/webhooks/" in url:
                 payload = _build_discord_embed(record, geo)
             else:
                 payload = {**record, "geo": geo}
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                headers={"Content-Type": "application/json", "User-Agent": "saaluk-demo-logger/1.1"},
+                headers={"Content-Type": "application/json", "User-Agent": "saaluk-demo-logger/1.3"},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5):
                 pass
         except Exception:
             pass
+        finally:
+            _WEBHOOK_SEM.release()
 
     threading.Thread(target=_post, daemon=True).start()
 
 
 def log_usage(event: str, **data: Any) -> None:
-    """Thread-safe, zero-crash JSONL event logger (+ optional async rich Discord webhook)."""
+    """Thread-safe, zero-crash JSONL event logger with rotation (+ optional async Discord webhook)."""
     try:
         now_utc = _dt.datetime.now(_dt.timezone.utc)
         meta, raw_ip = _client_meta()
@@ -329,6 +443,7 @@ def log_usage(event: str, **data: Any) -> None:
         line = json.dumps(record, ensure_ascii=False) + "\n"
         with _LOG_LOCK:
             USAGE_LOG_DIR.mkdir(parents=True, exist_ok=True)
+            _rotate_log_if_needed()
             with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
                 f.write(line)
         webhook = _get_secret("SAALUK_LOG_WEBHOOK")
@@ -370,6 +485,8 @@ class SingleSlotEngine(ArabicChatEngine):
         self.slot_mode: Optional[str] = None
         self.slot_path: Optional[str] = None
         self.slot_lock = threading.Lock()
+        self._pending_lock = threading.Lock()
+        self._pending = 0
 
     def _ensure_tokenizer(self) -> None:
         if self.tokenizer is not None:
@@ -409,9 +526,21 @@ class SingleSlotEngine(ArabicChatEngine):
         self.slot_mode, self.slot_path = mode, str(path)
 
     def run(self, message: str, cfg: GenerationConfig) -> Generator[Dict[str, Any], None, None]:
-        with self.slot_lock:  # one request at a time; no model swap during a generation
-            self._activate(cfg.mode)
-            yield from self.stream_generate(message, cfg=cfg)
+        with self._pending_lock:
+            if self._pending >= MAX_PENDING_GENERATIONS:
+                yield {
+                    "type": "error",
+                    "message": "Server is currently busy with other requests. Please try again in 15–30 seconds.",
+                }
+                return
+            self._pending += 1
+        try:
+            with self.slot_lock:  # one request at a time; no model swap during a generation
+                self._activate(cfg.mode)
+                yield from self.stream_generate(message, cfg=cfg)
+        finally:
+            with self._pending_lock:
+                self._pending = max(0, self._pending - 1)
 
 
 @st.cache_resource
@@ -444,7 +573,7 @@ def run_stream(message: str, cfg: GenerationConfig, render):
             text = ev.get("text", text)
             final = ev if t == "done" else final
         elif t == "error":
-            st.error(ev.get("message"))
+            st.error(_safe_error_message(ev.get("message")))
             continue
         else:
             continue
@@ -514,29 +643,33 @@ with tab_poetry:
         temp = st.slider("Temperature", 0.3, 1.2, 0.85, 0.05)
         seed = st.number_input("Seed (0 = random)", 0, 10**6, 0)
     if st.button("Generate poem", type="primary", use_container_width=True):
-        box = st.empty()
-        with st.spinner("Generating and verifying… first load takes longer; generation may take 20–60 s on CPU."):
-            text, final = run_stream("", make_cfg("poetry", meter=meter, rawi=rawi, bayts=bayts,
-                                                  temperature=temp, seed=seed or None),
-                                     lambda t: box.markdown(poem_html(t), unsafe_allow_html=True))
-        render_model_caption()
-        log_usage(
-            "poetry",
-            meter=meter,
-            rawi=rawi,
-            requested_bayts=bayts,
-            generated_bayts=final.get("bayts", 0) if final else 0,
-            temperature=temp,
-            seed=seed or None,
-            elapsed_s=final.get("elapsed_s") if final else None,
-            success=bool(text),
-            output=text,
-        )
-        if final:
-            st.success(f"{final.get('bayts')} verse(s) · {GEN_METER_LABEL.get(final.get('meter'), '')} · "
-                       f"rhyme {final.get('rawi')}\u200e · {final.get('elapsed_s')} s")
-        if not text:
-            st.warning("No verse passed verification. Try again or change meter / rhyme letter.")
+        allowed, wait_s = _check_rate_limit("gen", GEN_RATE_LIMIT, GEN_RATE_WINDOW_S)
+        if not allowed:
+            st.warning(f"Rate limit reached ({GEN_RATE_LIMIT} generations per 5 min). Please wait {wait_s} s.")
+        else:
+            box = st.empty()
+            with st.spinner("Generating and verifying… first load takes longer; generation may take 20–60 s on CPU."):
+                text, final = run_stream("", make_cfg("poetry", meter=meter, rawi=rawi, bayts=bayts,
+                                                      temperature=temp, seed=seed or None),
+                                         lambda t: box.markdown(poem_html(t), unsafe_allow_html=True))
+            render_model_caption()
+            log_usage(
+                "poetry",
+                meter=meter,
+                rawi=rawi,
+                requested_bayts=bayts,
+                generated_bayts=final.get("bayts", 0) if final else 0,
+                temperature=temp,
+                seed=seed or None,
+                elapsed_s=final.get("elapsed_s") if final else None,
+                success=bool(text),
+                output=text,
+            )
+            if final:
+                st.success(f"{final.get('bayts')} verse(s) · {GEN_METER_LABEL.get(final.get('meter'), '')} · "
+                           f"rhyme {final.get('rawi')}\u200e · {final.get('elapsed_s')} s")
+            if not text:
+                st.warning("No verse passed verification. Try again or change meter / rhyme letter.")
 
 # ---------------- Chat ----------------
 with tab_chat:
@@ -556,25 +689,29 @@ with tab_chat:
 
     prompt = st.chat_input(" ", max_chars=MAX_CHAT_CHARS)
     if prompt and prompt.strip():
-        prompt = prompt.strip()[:MAX_CHAT_CHARS]
-        st.session_state.chat = (st.session_state.chat + [("user", prompt)])[-MAX_CHAT_HISTORY:]
-        with chat_area:
-            st.chat_message("user").markdown(rtl_html(prompt), unsafe_allow_html=True)
-            with st.chat_message("assistant"):
-                box = st.empty()
-                t0_chat = time.perf_counter()
-                with st.spinner("Generating reply… first load takes longer; generation may take 20–60 s on CPU."):
-                    text, _ = run_stream(prompt, make_cfg("chat", max_new_tokens=MAX_CHAT_TOKENS),
-                                         lambda t: box.markdown(rtl_html(t + " ▌"), unsafe_allow_html=True))
-                box.markdown(rtl_html(text), unsafe_allow_html=True)
-        render_model_caption()
-        log_usage(
-            "chat",
-            prompt=prompt,
-            output=text,
-            elapsed_s=round(time.perf_counter() - t0_chat, 2),
-        )
-        st.session_state.chat = (st.session_state.chat + [("assistant", text)])[-MAX_CHAT_HISTORY:]
+        allowed, wait_s = _check_rate_limit("gen", GEN_RATE_LIMIT, GEN_RATE_WINDOW_S)
+        if not allowed:
+            st.warning(f"Rate limit reached ({GEN_RATE_LIMIT} generations per 5 min). Please wait {wait_s} s.")
+        else:
+            prompt = prompt.strip()[:MAX_CHAT_CHARS]
+            st.session_state.chat = (st.session_state.chat + [("user", prompt)])[-MAX_CHAT_HISTORY:]
+            with chat_area:
+                st.chat_message("user").markdown(rtl_html(prompt), unsafe_allow_html=True)
+                with st.chat_message("assistant"):
+                    box = st.empty()
+                    t0_chat = time.perf_counter()
+                    with st.spinner("Generating reply… first load takes longer; generation may take 20–60 s on CPU."):
+                        text, _ = run_stream(prompt, make_cfg("chat", max_new_tokens=MAX_CHAT_TOKENS),
+                                             lambda t: box.markdown(rtl_html(t + " ▌"), unsafe_allow_html=True))
+                    box.markdown(rtl_html(text), unsafe_allow_html=True)
+            render_model_caption()
+            log_usage(
+                "chat",
+                prompt=prompt,
+                output=text,
+                elapsed_s=round(time.perf_counter() - t0_chat, 2),
+            )
+            st.session_state.chat = (st.session_state.chat + [("assistant", text)])[-MAX_CHAT_HISTORY:]
 
 # ---------------- Base ----------------
 with tab_base:
@@ -582,21 +719,25 @@ with tab_base:
     base_prompt = st.text_area("Prompt", "اذكركم ونفسي بتقوى الله", height=100, max_chars=MAX_BASE_CHARS)
     n_tok = st.slider("New tokens", MIN_BASE_TOKENS, MAX_BASE_TOKENS, 160, 16)
     if st.button("Continue text", type="primary") and base_prompt.strip():
-        p = base_prompt.strip()[:MAX_BASE_CHARS]
-        box = st.empty()
-        t0_base = time.perf_counter()
-        with st.spinner("Generating… first load takes longer; generation may take 20–60 s on CPU."):
-            base_out, _ = run_stream(p, make_cfg("base", max_new_tokens=n_tok),
-                       lambda t: box.markdown(f"<div class='rtl'><b>{esc(p)}</b> {esc(t)}</div>",
-                                              unsafe_allow_html=True))
-        render_model_caption()
-        log_usage(
-            "base",
-            prompt=p,
-            max_new_tokens=n_tok,
-            output=base_out,
-            elapsed_s=round(time.perf_counter() - t0_base, 2),
-        )
+        allowed, wait_s = _check_rate_limit("gen", GEN_RATE_LIMIT, GEN_RATE_WINDOW_S)
+        if not allowed:
+            st.warning(f"Rate limit reached ({GEN_RATE_LIMIT} generations per 5 min). Please wait {wait_s} s.")
+        else:
+            p = base_prompt.strip()[:MAX_BASE_CHARS]
+            box = st.empty()
+            t0_base = time.perf_counter()
+            with st.spinner("Generating… first load takes longer; generation may take 20–60 s on CPU."):
+                base_out, _ = run_stream(p, make_cfg("base", max_new_tokens=n_tok),
+                           lambda t: box.markdown(f"<div class='rtl'><b>{esc(p)}</b> {esc(t)}</div>",
+                                                  unsafe_allow_html=True))
+            render_model_caption()
+            log_usage(
+                "base",
+                prompt=p,
+                max_new_tokens=n_tok,
+                output=base_out,
+                elapsed_s=round(time.perf_counter() - t0_base, 2),
+            )
 
 # ---------------- Verifier (no weights) ----------------
 with tab_verify:
@@ -608,35 +749,39 @@ with tab_verify:
     target = st.selectbox("Target meter", ["auto"] + VERIFY_METERS,
                           format_func=lambda m: "Auto-detect" if m == "auto" else VERIFY_LABEL[m])
     if st.button("Verify", type="primary") and sadr.strip() and ajuz.strip():
-        t0 = time.perf_counter()
-        r = get_verifier().evaluate_bayt(sadr.strip()[:MAX_HEMISTICH_CHARS], ajuz.strip()[:MAX_HEMISTICH_CHARS],
-                                         target_meter=None if target == "auto" else target)
-        ms = (time.perf_counter() - t0) * 1000
-        detected = VERIFY_LABEL.get(r.detected_meter, "none")
-        log_usage(
-            "verify",
-            sadr=sadr.strip()[:MAX_HEMISTICH_CHARS],
-            ajuz=ajuz.strip()[:MAX_HEMISTICH_CHARS],
-            target_meter=target,
-            valid=bool(r.valid),
-            detected_meter=r.detected_meter,
-            rawi=r.rawi,
-            rawi_haraka=r.rawi_haraka,
-            min_edit_distance=r.min_edit_distance,
-            elapsed_ms=round(ms, 2),
-        )
-        (st.success if r.valid else st.error)(
-            f"{'Valid' if r.valid else 'Not valid'} · detected meter: {detected} · {ms:.1f} ms")
-        st.json({
-            "first_hemistich_tafail": " | ".join(r.sadr_tafail),
-            "second_hemistich_tafail": " | ".join(r.ajuz_tafail),
-            "first_hemistich_weights": r.sadr_weights,
-            "second_hemistich_weights": r.ajuz_weights,
-            "rawi": r.rawi, "rawi_haraka": r.rawi_haraka,
-            "all_matched_meters": r.all_matched_meters,
-            "min_edit_distance": r.min_edit_distance,
-            "notes": r.notes,
-        })
+        allowed, wait_s = _check_rate_limit("verify", VERIFY_RATE_LIMIT, VERIFY_RATE_WINDOW_S)
+        if not allowed:
+            st.warning(f"Rate limit reached ({VERIFY_RATE_LIMIT} checks per minute). Please wait {wait_s} s.")
+        else:
+            t0 = time.perf_counter()
+            r = get_verifier().evaluate_bayt(sadr.strip()[:MAX_HEMISTICH_CHARS], ajuz.strip()[:MAX_HEMISTICH_CHARS],
+                                             target_meter=None if target == "auto" else target)
+            ms = (time.perf_counter() - t0) * 1000
+            detected = VERIFY_LABEL.get(r.detected_meter, "none")
+            log_usage(
+                "verify",
+                sadr=sadr.strip()[:MAX_HEMISTICH_CHARS],
+                ajuz=ajuz.strip()[:MAX_HEMISTICH_CHARS],
+                target_meter=target,
+                valid=bool(r.valid),
+                detected_meter=r.detected_meter,
+                rawi=r.rawi,
+                rawi_haraka=r.rawi_haraka,
+                min_edit_distance=r.min_edit_distance,
+                elapsed_ms=round(ms, 2),
+            )
+            (st.success if r.valid else st.error)(
+                f"{'Valid' if r.valid else 'Not valid'} · detected meter: {detected} · {ms:.1f} ms")
+            st.json({
+                "first_hemistich_tafail": " | ".join(r.sadr_tafail),
+                "second_hemistich_tafail": " | ".join(r.ajuz_tafail),
+                "first_hemistich_weights": r.sadr_weights,
+                "second_hemistich_weights": r.ajuz_weights,
+                "rawi": r.rawi, "rawi_haraka": r.rawi_haraka,
+                "all_matched_meters": r.all_matched_meters,
+                "min_edit_distance": r.min_edit_distance,
+                "notes": r.notes,
+            })
 
 # ---------------- About ----------------
 with tab_about:
