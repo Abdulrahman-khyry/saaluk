@@ -333,8 +333,9 @@ def log_usage(event: str, **data: Any) -> None:
                 f.write(line)
         webhook = _get_secret("SAALUK_LOG_WEBHOOK")
         if webhook:
-            # Skip noisy automated bots/crawlers on bare page visits; log all real browser visits & all interactions
-            if event != "visit" or meta.get("device") != "Bot / CLI":
+            # Skip noisy automated bots/probes on bare page visits; log all real browser visits & all interactions
+            is_real_visit = bool(meta.get("host")) and bool(meta.get("ua")) and meta.get("device") not in ("Bot / CLI", "Unknown")
+            if event != "visit" or is_real_visit:
                 _send_webhook_async(webhook, record, raw_ip)
     except Exception:
         pass
@@ -469,6 +470,10 @@ st.markdown(
     """<style>
     .rtl {direction: rtl; text-align: right; white-space: pre-wrap; font-size: 1.1rem; line-height: 1.9;}
     textarea, .stTextInput input, .stChatInput textarea {direction: rtl; text-align: right;}
+    [data-testid="stChatInput"] {direction: rtl;}
+    [data-testid="stChatInput"] textarea {padding-right: 0.9rem !important; padding-left: 2.6rem !important;}
+    [data-testid="stChatInputSubmitButton"] {left: 0.45rem !important; right: auto !important;}
+    [data-testid="stChatInputSubmitButton"] svg {transform: scaleX(-1);}
     .poem {font-size: 1.35rem; line-height: 2.4; text-align: center; direction: rtl;
            background: rgba(127,127,127,.08); border-radius: 12px; padding: 1rem 1.2rem;}
     .poem .bayt {display: flex; justify-content: center; gap: 3rem; flex-wrap: wrap;}
@@ -538,26 +543,35 @@ with tab_poetry:
 
 # ---------------- Chat ----------------
 with tab_chat:
-    st.caption(f"Chat SFT variant. Each message is answered independently (no memory). "
-               f"Max {MAX_CHAT_CHARS} characters in, {MAX_CHAT_TOKENS} tokens out.")
     st.session_state.setdefault("chat", [])
-    for role, msg in st.session_state.chat:
-        st.chat_message(role).markdown(rtl_html(msg), unsafe_allow_html=True)
-    if st.session_state.chat and st.button("Clear chat"):
-        st.session_state.chat = []
-        st.rerun()
+    hc1, hc2 = st.columns([4, 1], vertical_alignment="center")
+    hc1.caption(f"Chat SFT variant. Each message is answered independently (no memory). "
+                f"Max {MAX_CHAT_CHARS} characters in, {MAX_CHAT_TOKENS} tokens out.")
+    clear_slot = hc2.empty()
+    if st.session_state.chat:
+        if clear_slot.button("🗑️ Clear", key="clear_chat_btn", use_container_width=True):
+            st.session_state.chat = []
+            st.rerun()
+
+    # Always render history AND new messages ABOVE the chat input box
+    chat_area = st.container()
+    with chat_area:
+        for role, msg in st.session_state.chat:
+            st.chat_message(role).markdown(rtl_html(msg), unsafe_allow_html=True)
+
     prompt = st.chat_input("اكتب رسالة بالعربي… مثال: اهلا، ما هي عاصمة مصر؟", max_chars=MAX_CHAT_CHARS)
     if prompt and prompt.strip():
         prompt = prompt.strip()[:MAX_CHAT_CHARS]
         st.session_state.chat = (st.session_state.chat + [("user", prompt)])[-MAX_CHAT_HISTORY:]
-        st.chat_message("user").markdown(rtl_html(prompt), unsafe_allow_html=True)
-        with st.chat_message("assistant"):
-            box = st.empty()
-            t0_chat = time.perf_counter()
-            with st.spinner("Generating reply… first load takes longer; generation may take 20–60 s on CPU."):
-                text, _ = run_stream(prompt, make_cfg("chat", max_new_tokens=MAX_CHAT_TOKENS),
-                                     lambda t: box.markdown(rtl_html(t + " ▌"), unsafe_allow_html=True))
-            box.markdown(rtl_html(text), unsafe_allow_html=True)
+        with chat_area:
+            st.chat_message("user").markdown(rtl_html(prompt), unsafe_allow_html=True)
+            with st.chat_message("assistant"):
+                box = st.empty()
+                t0_chat = time.perf_counter()
+                with st.spinner("Generating reply… first load takes longer; generation may take 20–60 s on CPU."):
+                    text, _ = run_stream(prompt, make_cfg("chat", max_new_tokens=MAX_CHAT_TOKENS),
+                                         lambda t: box.markdown(rtl_html(t + " ▌"), unsafe_allow_html=True))
+                box.markdown(rtl_html(text), unsafe_allow_html=True)
         render_model_caption()
         log_usage(
             "chat",
@@ -566,6 +580,7 @@ with tab_chat:
             elapsed_s=round(time.perf_counter() - t0_chat, 2),
         )
         st.session_state.chat = (st.session_state.chat + [("assistant", text)])[-MAX_CHAT_HISTORY:]
+        st.rerun()
 
 # ---------------- Base ----------------
 with tab_base:
