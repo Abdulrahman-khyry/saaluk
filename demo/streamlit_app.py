@@ -83,14 +83,85 @@ def _get_secret(key: str) -> str:
     return ""
 
 
-def _client_meta() -> Dict[str, str]:
-    """Extract non-sensitive request metadata (Cloudflare country, hashed IP, UA, host)."""
-    meta: Dict[str, str] = {"host": "", "country": "", "ip_hash": "", "ua": "", "referer": ""}
+_GEO_CACHE: Dict[str, Dict[str, str]] = {}
+_GEO_LOCK = threading.Lock()
+
+
+def _country_flag(code: str) -> str:
+    c = (code or "").strip().upper()
+    if len(c) == 2 and c.isalpha():
+        return chr(0x1F1E6 + ord(c[0]) - 65) + chr(0x1F1E6 + ord(c[1]) - 65)
+    return "🌍"
+
+
+def _parse_device(ua: str) -> str:
+    u = ua or ""
+    ul = u.lower()
+    if not u:
+        return "Unknown"
+    if any(b in ul for b in ("bot", "crawler", "spider", "curl", "python", "headless")):
+        return "Bot / CLI"
+    if "android" in ul:
+        os_name = "Android"
+    elif "iphone" in ul or "ipad" in ul:
+        os_name = "iOS"
+    elif "windows" in ul:
+        os_name = "Windows"
+    elif "mac os" in ul or "macintosh" in ul:
+        os_name = "macOS"
+    elif "linux" in ul:
+        os_name = "Linux"
+    else:
+        os_name = "Other OS"
+    if "edg/" in ul:
+        br = "Edge"
+    elif "firefox/" in ul:
+        br = "Firefox"
+    elif "chrome/" in ul:
+        br = "Chrome"
+    elif "safari/" in ul:
+        br = "Safari"
+    else:
+        br = "Browser"
+    return f"{os_name} · {br}"
+
+
+def _lookup_geo(raw_ip: str, ip_hash: str, fallback_cc: str = "") -> Dict[str, str]:
+    """Cached background GeoIP lookup (never logs raw IP; 0ms impact on UI)."""
+    if ip_hash:
+        with _GEO_LOCK:
+            if ip_hash in _GEO_CACHE:
+                return _GEO_CACHE[ip_hash]
+    info = {"country_code": (fallback_cc or "").upper(), "country_name": "", "city": ""}
+    if raw_ip and raw_ip not in ("127.0.0.1", "::1") and not raw_ip.startswith(("10.", "192.168.", "172.16.")):
+        try:
+            url = f"http://ip-api.com/json/{raw_ip}?fields=status,countryCode,country,city"
+            req = urllib.request.Request(url, headers={"User-Agent": "saaluk-demo-logger/1.0"})
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
+                j = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if j.get("status") == "success":
+                    info["country_code"] = (j.get("countryCode") or info["country_code"]).upper()
+                    info["country_name"] = j.get("country") or ""
+                    info["city"] = j.get("city") or ""
+        except Exception:
+            pass
+    if ip_hash and (info["country_code"] or info["city"]):
+        with _GEO_LOCK:
+            if len(_GEO_CACHE) < 2000:
+                _GEO_CACHE[ip_hash] = info
+    return info
+
+
+def _client_meta() -> tuple[Dict[str, str], str]:
+    """Extract non-sensitive request metadata + transient raw_ip (never stored to disk)."""
+    meta: Dict[str, str] = {"host": "", "country": "", "ip_hash": "", "ua": "", "device": "", "referer": ""}
+    raw_ip = ""
     try:
         hdrs = {k.lower(): v for k, v in dict(st.context.headers).items()}
         meta["host"] = hdrs.get("host", "")
         meta["country"] = hdrs.get("cf-ipcountry", "") or hdrs.get("x-country-code", "")
         meta["ua"] = hdrs.get("user-agent", "")[:180]
+        meta["device"] = _parse_device(meta["ua"])
         meta["referer"] = hdrs.get("referer", "")[:200]
         raw_ip = (
             hdrs.get("cf-connecting-ip")
@@ -102,7 +173,7 @@ def _client_meta() -> Dict[str, str]:
             meta["ip_hash"] = hashlib.sha256(f"{salt}:{raw_ip}".encode("utf-8")).hexdigest()[:12]
     except Exception:
         pass
-    return meta
+    return meta, raw_ip
 
 
 def _get_session_id() -> str:
@@ -111,54 +182,79 @@ def _get_session_id() -> str:
     return str(st.session_state["_saaluk_sid"])
 
 
-def _format_discord_message(record: Dict[str, Any]) -> str:
-    ev = record.get("event", "?")
-    country = record.get("country") or "??"
-    host = record.get("host") or "?"
+def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[str, Any]:
+    ev = record.get("event", "unknown")
+    host = record.get("host") or "unknown"
     sid = record.get("sid") or "-"
+    device = record.get("device") or _parse_device(record.get("ua", ""))
     d = record.get("data") or {}
-    header = f"**[{ev.upper()}]** `{host}` | 🌍 `{country}` | sid=`{sid}`"
+
+    cc = (geo.get("country_code") or record.get("country") or "").upper()
+    flag = _country_flag(cc)
+    loc_parts = [p for p in [geo.get("country_name") or cc, geo.get("city")] if p]
+    location = f"{flag} {' · '.join(loc_parts)}" if loc_parts else "🌍 Unknown location"
+
+    fields = []
     if ev == "poetry":
-        body = (
-            f"Meter: `{d.get('meter')}` | Rawi: `{d.get('rawi')}` | "
-            f"Verses: `{d.get('generated_bayts')}/{d.get('requested_bayts')}` | `{d.get('elapsed_s')}s`\n"
-            f"{str(d.get('output') or '(none)')[:1200]}"
-        )
+        ok = bool(d.get("success"))
+        title = "✒️ تجربة توليد شعر (Poetry)"
+        color = 0xE6B84C if ok else 0xD9534F
+        meter_lbl = GEN_METER_LABEL.get(d.get("meter", ""), str(d.get("meter", "")))
+        fields.append({"name": "الإعدادات", "value": f"البحر: {meter_lbl}\nالروي: ({d.get('rawi')})\nالأبيات: {d.get('generated_bayts')}/{d.get('requested_bayts')} · الحرارة: {d.get('temperature')} · الزمن: {d.get('elapsed_s')}s", "inline": False})
+        fields.append({"name": "الأبيات المولّدة", "value": (str(d.get("output") or "(لم ينجح أي بيت)")[:1000]), "inline": False})
     elif ev == "chat":
-        body = (
-            f"**User:** {str(d.get('prompt') or '')[:400]}\n"
-            f"**Sa'luk ({d.get('elapsed_s')}s):** {str(d.get('output') or '')[:1000]}"
-        )
+        title = "💬 تجربة محادثة (Chat)"
+        color = 0x3B82F6
+        fields.append({"name": "رسالة الزائر", "value": str(d.get("prompt") or "-")[:900], "inline": False})
+        fields.append({"name": f"رد صعلوك ({d.get('elapsed_s')}s)", "value": str(d.get("output") or "(فارغ)")[:1000], "inline": False})
     elif ev == "base":
-        body = (
-            f"**Prompt:** {str(d.get('prompt') or '')[:400]}\n"
-            f"**Continuation ({d.get('elapsed_s')}s):** {str(d.get('output') or '')[:1000]}"
-        )
+        title = "✍️ تجربة إكمال نصي (Base)"
+        color = 0x8B5CF6
+        fields.append({"name": "البداية (Prompt)", "value": str(d.get("prompt") or "-")[:900], "inline": False})
+        fields.append({"name": f"التكملة ({d.get('elapsed_s')}s)", "value": str(d.get("output") or "(فارغ)")[:1000], "inline": False})
     elif ev == "verify":
-        body = (
-            f"**Sadr:** {str(d.get('sadr') or '')[:200]}\n"
-            f"**Ajuz:** {str(d.get('ajuz') or '')[:200]}\n"
-            f"**Result:** valid=`{d.get('valid')}` | meter=`{d.get('detected_meter')}` | rawi=`{d.get('rawi')}` ({d.get('elapsed_ms')} ms)"
-        )
+        ok = bool(d.get("valid"))
+        title = "🔍 فحص عروضي — صحيح ✅" if ok else "🔍 فحص عروضي — غير موزون ❌"
+        color = 0x22C55E if ok else 0xEF4444
+        det = VERIFY_LABEL.get(d.get("detected_meter", ""), str(d.get("detected_meter") or "غير مكتشف"))
+        fields.append({"name": "الصدر", "value": str(d.get("sadr") or "-")[:400], "inline": False})
+        fields.append({"name": "العجز", "value": str(d.get("ajuz") or "-")[:400], "inline": False})
+        fields.append({"name": "النتيجة", "value": f"البحر المكتشف: {det}\nالروي: ({d.get('rawi') or '-'}) · الحركة: {d.get('rawi_haraka') or '-'}\nالمسافة: {d.get('min_edit_distance')} · الزمن: {d.get('elapsed_ms')} ms", "inline": False})
     else:
-        body = json.dumps(d, ensure_ascii=False)[:1200]
-    return f"{header}\n{body}"[:1950]
+        title = f"📌 حدث: {ev}"
+        color = 0x64748B
+        fields.append({"name": "التفاصيل", "value": json.dumps(d, ensure_ascii=False)[:1000], "inline": False})
+
+    fields.append({"name": "المصدر والموقع", "value": f"{location}\nالموقع: `{host}` · الجهاز: `{device}`", "inline": False})
+
+    return {
+        "embeds": [
+            {
+                "title": title,
+                "color": color,
+                "fields": fields,
+                "footer": {"text": f"Session: {sid} · IP Hash: {record.get('ip_hash') or '-'}"},
+                "timestamp": record.get("ts_utc"),
+            }
+        ]
+    }
 
 
-def _send_webhook_async(url: str, record: Dict[str, Any]) -> None:
+def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
     def _post() -> None:
         try:
+            geo = _lookup_geo(raw_ip, record.get("ip_hash", ""), record.get("country", ""))
             if "discord.com/api/webhooks/" in url or "discordapp.com/api/webhooks/" in url:
-                payload: Dict[str, Any] = {"content": _format_discord_message(record)}
+                payload = _build_discord_embed(record, geo)
             else:
-                payload = record
+                payload = {**record, "geo": geo}
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                headers={"Content-Type": "application/json", "User-Agent": "saaluk-demo-logger/1.0"},
+                headers={"Content-Type": "application/json", "User-Agent": "saaluk-demo-logger/1.1"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=4):
+            with urllib.request.urlopen(req, timeout=5):
                 pass
         except Exception:
             pass
@@ -167,15 +263,16 @@ def _send_webhook_async(url: str, record: Dict[str, Any]) -> None:
 
 
 def log_usage(event: str, **data: Any) -> None:
-    """Thread-safe, zero-crash JSONL event logger (+ optional async webhook)."""
+    """Thread-safe, zero-crash JSONL event logger (+ optional async rich Discord webhook)."""
     try:
         now_utc = _dt.datetime.now(_dt.timezone.utc)
+        meta, raw_ip = _client_meta()
         record: Dict[str, Any] = {
             "ts_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "ts_local": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "sid": _get_session_id(),
             "event": event,
-            **_client_meta(),
+            **meta,
             "data": data,
         }
         line = json.dumps(record, ensure_ascii=False) + "\n"
@@ -185,7 +282,7 @@ def log_usage(event: str, **data: Any) -> None:
                 f.write(line)
         webhook = _get_secret("SAALUK_LOG_WEBHOOK")
         if webhook and event != "visit":
-            _send_webhook_async(webhook, record)
+            _send_webhook_async(webhook, record, raw_ip)
     except Exception:
         pass
 
