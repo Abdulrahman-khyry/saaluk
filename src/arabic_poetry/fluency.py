@@ -49,8 +49,11 @@ DIAC_STRIP_RE = re.compile(r"[\u064B-\u0652\u0670\u06E5\u06E6\u0640]")
 
 SUN_LETTERS: FrozenSet[str] = frozenset("تثدذرزسشصضطظلن")
 
-# Unambiguous standalone prepositions (bare skeleton)
-STANDALONE_PREPS: FrozenSet[str] = frozenset({"في", "من", "عن", "على", "إلى", "الى"})
+# Unambiguous standalone prepositions (bare skeleton, plus conjunction-prefixed و/ف forms)
+STANDALONE_PREPS: FrozenSet[str] = frozenset({
+    "في", "من", "عن", "على", "إلى", "الى",
+    "وفي", "ففي", "ومن", "فمن", "وعن", "فعن", "وعلى", "فعلى", "وإلى", "فإلى", "والى", "فالى",
+})
 # Ambiguous forms excluded from prep check: مَنْ (who?) has fatha on mim!
 # So we verify actual vocalization of `من` (must be مِنْ/مِنَ, NEVER مَنْ!)
 
@@ -148,6 +151,30 @@ def _segment_graphemes(word: str) -> List[Tuple[str, List[str]]]:
     return out
 
 
+def _normalize_word_final_tanwin(g: List[Tuple[str, List[str]]]) -> List[Tuple[str, List[str]]]:
+    """Normalize standard Arabic word-final tanwin-fath on alif/maqsura (صَبْراً / صَبْرَاً / هُدَىً -> صَبْرًا / هُدًى).
+
+    Called AFTER per-letter conflicting-vowel inspection so genuine errors like بَدْرُِ or مُحَرَّقْاً
+    are never masked.
+    """
+    if len(g) < 2:
+        return g
+    last_ch, last_ds = g[-1]
+    prev_ch, prev_ds = g[-2]
+    if (
+        last_ch in ("ا", "ى")
+        and last_ds == [TAN_F]
+        and prev_ch not in ("ا", "ى", "آ")
+        and not (set(prev_ds) & {DAMMA_CH, KASRA_CH, SUKUN_CH, TAN_F, TAN_D, TAN_K})
+    ):
+        out = [(c, list(ds)) for c, ds in g]
+        new_prev = [d for d in prev_ds if d != FATHA_CH] + [TAN_F]
+        out[-2] = (prev_ch, new_prev)
+        out[-1] = (last_ch, [])
+        return out
+    return g
+
+
 def _is_definite_al_word(g: Sequence[Tuple[str, List[str]]], start: int = 0) -> bool:
     """True if graphemes[start:] genuinely starts with the Arabic definite article الـ.
 
@@ -178,33 +205,55 @@ def _is_definite_al_word(g: Sequence[Tuple[str, List[str]]], start: int = 0) -> 
     return False
 
 
+def _is_li_definite_from(g: Sequence[Tuple[str, List[str]]], start: int) -> bool:
+    """True if graphemes[start:] is attached preposition لِ + definite الـ (where ا drops: لِلْـ / لِلشَّـ / لِلَّـ)."""
+    rem = len(g) - start
+    if rem < 3:
+        return False
+    c0, d0 = g[start]
+    c1, d1 = g[start + 1]
+    if c0 != "ل" or KASRA_CH not in d0 or c1 != "ل":
+        return False
+    # Double-lam definite noun: لِلَّهِ / لِلَّيْلِ / لِلَّذِي (rem >= 3 covers لِلَّهِ)
+    if SHADDA_CH in d1:
+        return True
+    if rem < 4:
+        return False
+    c2, d2 = g[start + 2]
+    # Lunar definite noun: لِلْمَجْدِ (sukun on second lam before moon letter)
+    if SUKUN_CH in d1 and c2 not in SUN_LETTERS:
+        return True
+    # Solar definite noun: لِلشَّمْسِ (bare second lam before geminated sun letter)
+    if not d1 and c2 in SUN_LETTERS and SHADDA_CH in d2:
+        return True
+    return False
+
+
 def _is_attached_prep_definite(g: Sequence[Tuple[str, List[str]]]) -> Tuple[bool, int]:
-    """Detect definite noun with attached preposition: بِالْـ / كَالْـ / لِلْـ (or وَبِالْـ / فَبِالْـ).
+    """Detect definite noun with attached preposition: بِالْـ / كَالْـ / لِلْـ (or وَبِالْـ / فَبِالْـ / وَلِلْـ / فَلِلْـ).
 
     Returns (is_prep_def, stem_start_index_of_definite_noun).
     """
     n = len(g)
-    if n < 4:
+    if n < 3:
         return False, 0
     c0, d0 = g[0]
-    # Single attached prep: بِالْـ / كَالْـ
-    if c0 == "ب" and KASRA_CH in d0 and _is_definite_al_word(g, 1):
+    # Single attached prep: بِالْـ / كَالْـ / لِلْـ
+    if n >= 4 and c0 == "ب" and KASRA_CH in d0 and _is_definite_al_word(g, 1):
         return True, 1
-    if c0 == "ك" and FATHA_CH in d0 and _is_definite_al_word(g, 1):
+    if n >= 4 and c0 == "ك" and FATHA_CH in d0 and _is_definite_al_word(g, 1):
         return True, 1
-    # Stacked conjunction + prep: وَبِالْـ / فَبِالْـ / وَكَالْـ / فَكَالْـ
-    if c0 in ("و", "ف") and FATHA_CH in d0 and n >= 5:
+    if _is_li_definite_from(g, 0):
+        return True, 1
+    # Stacked conjunction + prep: وَبِالْـ / فَبِالْـ / وَكَالْـ / فَكَالْـ / وَلِلْـ / فَلِلْـ
+    if c0 in ("و", "ف") and FATHA_CH in d0 and n >= 4:
         c1, d1 = g[1]
-        if c1 == "ب" and KASRA_CH in d1 and _is_definite_al_word(g, 2):
+        if n >= 5 and c1 == "ب" and KASRA_CH in d1 and _is_definite_al_word(g, 2):
             return True, 2
-        if c1 == "ك" and FATHA_CH in d1 and _is_definite_al_word(g, 2):
+        if n >= 5 and c1 == "ك" and FATHA_CH in d1 and _is_definite_al_word(g, 2):
             return True, 2
-    # Attached لِلْـ (lunar) or لِلشَّـ (solar): لِ + لْ or لِ + bare ل + sun-shadda
-    if c0 == "ل" and KASRA_CH in d0 and n >= 4:
-        c1, d1 = g[1]
-        c2, d2 = g[2]
-        if c1 == "ل" and (SUKUN_CH in d1 or (not d1 and c2 in SUN_LETTERS and SHADDA_CH in d2)):
-            return True, 1
+        if _is_li_definite_from(g, 1):
+            return True, 2
     return False, 0
 
 
@@ -247,25 +296,43 @@ def _is_pronoun_suffixed_noun(g: Sequence[Tuple[str, List[str]]]) -> bool:
 
 
 def _is_standalone_prep(word: str, g: Sequence[Tuple[str, List[str]]]) -> bool:
-    """True only when `word` is unambiguously a standalone preposition.
+    """True only when `word` is unambiguously a standalone preposition (with optional و/ف conjunction).
 
-    Excludes interrogative مَنْ, verbs عَنَّ/مَنَّ, and pronoun-suffixed فِيَّ/عَلَيَّ/إِلَيَّ.
+    Excludes interrogative مَنْ/وَمَنْ, verbs عَنَّ/مَنَّ, adjective وَفِيٌّ, and pronoun-suffixed فِيَّ/عَلَيَّ/إِلَيَّ.
     """
     skel = DIAC_STRIP_RE.sub("", word)
     if skel not in STANDALONE_PREPS or not g:
         return False
-    # Standalone prepositions NEVER carry shadda (excludes فِيَّ، عَنَّ، مَنَّ، عَلَىَّ، إِلَىَّ)
+    # Standalone prepositions NEVER carry shadda (excludes فِيَّ، عَنَّ، مَنَّ، وَفِيٌّ، عَلَيَّ، إِلَيَّ)
     if any(SHADDA_CH in ds for _, ds in g):
         return False
-    if skel == "من":
-        # Must have KASRA on م (مِنْ / مِنَ), NEVER FATHA (مَنْ = who!)
-        return KASRA_CH in g[0][1]
-    if skel == "في":
-        # Final ي must be bare madd (excludes فِيَّ / فِيَ = in me)
-        return len(g) == 2 and not g[1][1]
-    if skel == "عن":
+    # Strip optional leading وَ / فَ conjunction (must carry FATHA)
+    base_skel = skel
+    base_g = g
+    if skel in ("وفي", "ففي", "ومن", "فمن", "وعن", "فعن", "وعلى", "فعلى", "وإلى", "فإلى", "والى", "فالى"):
+        if FATHA_CH not in g[0][1]:
+            return False
+        base_skel = skel[1:]
+        base_g = g[1:]
+    if not base_g:
+        return False
+    if base_skel == "من":
+        # Must have KASRA on م (مِنْ / مِنَ), NEVER FATHA (مَنْ = who!) and no damma/kasra/tanwin on ن
+        return (
+            len(base_g) == 2
+            and KASRA_CH in base_g[0][1]
+            and not (set(base_g[1][1]) & {DAMMA_CH, KASRA_CH, TAN_F, TAN_D, TAN_K})
+        )
+    if base_skel == "في":
+        # ف must carry KASRA and final ي must be bare madd (excludes فِيَّ / فِيَ = in me)
+        return len(base_g) == 2 and KASRA_CH in base_g[0][1] and not base_g[1][1]
+    if base_skel == "عن":
         # Must be عَنْ / عَنِ (excludes verbs/nouns with fatha/damma/tanwin on ن)
-        return len(g) == 2 and FATHA_CH in g[0][1] and not (set(g[1][1]) & {FATHA_CH, DAMMA_CH, TAN_F, TAN_D, TAN_K})
+        return (
+            len(base_g) == 2
+            and FATHA_CH in base_g[0][1]
+            and not (set(base_g[1][1]) & {FATHA_CH, DAMMA_CH, TAN_F, TAN_D, TAN_K})
+        )
     return True
 
 
@@ -378,17 +445,24 @@ class ArabicFluencyAuditor:
             is_last = (w_idx == len(words) - 1)
             skel = DIAC_STRIP_RE.sub("", raw_w)
             next_skel = DIAC_STRIP_RE.sub("", words[w_idx + 1]) if not is_last else ""
-            g = _segment_graphemes(raw_w)
-            if not g:
+            raw_g = _segment_graphemes(raw_w)
+            if not raw_g:
                 continue
 
             # 1. Impossible / corrupted diacritics & Sarf orthography
+            # First check per-letter conflicting vowels on raw graphemes BEFORE normalizing word-final اً/ىً
+            raw_conflict = False
+            for _ch, _ds in raw_g:
+                if len({d for d in _ds if d in PRIMARY_VOWELS}) > 1:
+                    hard.append(f"تشكيل متضارب على نفس الحرف في ({raw_w})")
+                    raw_conflict = True
+                    break
+            g = _normalize_word_final_tanwin(raw_g)
+
             if w_idx == 0 and SHADDA_CH in g[0][1]:
                 hard.append(f"تشكيل مستحيل: شدة على أول حرف في الشطر في ({raw_w})")
             for l_idx, (ch, ds) in enumerate(g):
-                pvs = {d for d in ds if d in PRIMARY_VOWELS}
-                if len(pvs) > 1:
-                    hard.append(f"تشكيل متضارب على نفس الحرف في ({raw_w})")
+                if raw_conflict:
                     break
                 if SHADDA_CH in ds and SUKUN_CH in ds:
                     hard.append(f"اجتماع الشدة والسكون في ({raw_w})")
@@ -396,7 +470,9 @@ class ArabicFluencyAuditor:
                 if ch == "آ" and SHADDA_CH in ds:
                     hard.append(f"شدة مستحيلة على ألف المد (آ) في ({raw_w})")
                     break
-                if ch in ("ا", "ى") and (set(ds) & {FATHA_CH, DAMMA_CH, KASRA_CH, SUKUN_CH, SHADDA_CH}):
+                if ch in ("ا", "ى") and (
+                    set(ds) & {FATHA_CH, DAMMA_CH, KASRA_CH, SUKUN_CH, SHADDA_CH, TAN_F, TAN_D, TAN_K}
+                ):
                     hard.append(f"حركة على ألف عارية في ({raw_w})")
                     break
                 # Tanwin can only appear on the last letter, penultimate before bare ا/ى (ـًا / ـًى),
@@ -445,22 +521,31 @@ class ArabicFluencyAuditor:
                         hard.append(f"إملاء فاسد (اأ/اإ) في ({raw_w})")
                         break
 
-            # 2. Definite `الـ` + Tanwin on the same word (ignores medial `ال` like بَالِغًا)
-            has_def_al = _is_definite_al_word(g, 0) or (
-                len(g) >= 4 and g[0][0] in ("و", "ف", "ب", "ك", "ل", "أ") and _is_definite_al_word(g, 1)
-            ) or (
-                len(g) >= 5 and g[0][0] in ("و", "ف") and g[1][0] in ("ب", "ك") and _is_definite_al_word(g, 2)
+            # 2. Definite `الـ` (including attached `لِلْـ` where ا drops) + Tanwin on the same word
+            is_att_prep, _ = _is_attached_prep_definite(g)
+            has_def_al = (
+                is_att_prep
+                or _is_definite_al_word(g, 0)
+                or (len(g) >= 4 and g[0][0] in ("و", "ف", "ب", "ك", "ل", "أ") and _is_definite_al_word(g, 1))
+                or (len(g) >= 5 and g[0][0] in ("و", "ف") and g[1][0] in ("ب", "ك") and _is_definite_al_word(g, 2))
             )
             has_tanwin = bool(set(g[-1][1]) & {TAN_F, TAN_D, TAN_K}) or (
-                len(g) >= 2 and g[-1][0] == "ا" and not g[-1][1] and TAN_F in g[-2][1]
+                len(g) >= 2 and g[-1][0] in ("ا", "ى") and not g[-1][1] and TAN_F in g[-2][1]
             )
             if has_def_al and has_tanwin:
                 hard.append(f"اجتماع أداة التعريف (ال) والتنوين في ({raw_w})")
 
-            # 3. Consecutive standalone prepositions (e.g., فِي عَلَى / مِنْ إِلَى; exempts classical مِنْ عَلَى)
+            # 3. Consecutive standalone prepositions (e.g., فِي عَلَى / مِنْ إِلَى; exempts classical مِنْ عَلَى
+            # and prevents false fire when the second preposition carries وَ/فَ conjunction like فِي الدَّارِ وَفِي...)
             cur_is_prep = _is_standalone_prep(raw_w, g)
             prev_skel = DIAC_STRIP_RE.sub("", prev_word) if prev_word else ""
-            if prev_was_prep and cur_is_prep and (prev_skel, skel) != ("من", "على"):
+            prev_base_prep = prev_skel[1:] if prev_skel in ("وفي", "ففي", "ومن", "فمن", "وعن", "فعن", "وعلى", "فعلى", "وإلى", "فإلى", "والى", "فالى") else prev_skel
+            if (
+                prev_was_prep
+                and cur_is_prep
+                and skel in ("في", "من", "عن", "على", "إلى", "الى")
+                and (prev_base_prep, skel) != ("من", "على")
+            ):
                 hard.append(f"تتابع حرفَي جر ({prev_word} {raw_w})")
 
             # 4. Definite `الـ`-noun case check after standalone preposition
@@ -470,7 +555,6 @@ class ArabicFluencyAuditor:
                     hard.append(err)
 
             # 5. Definite attached-preposition (`بِالْـ` / `كَالْـ` / `لِلْـ`) case check
-            is_att_prep, _ = _is_attached_prep_definite(g)
             if is_att_prep:
                 err = _check_definite_genitive(raw_w, g, is_hemistich_end=is_last, next_skel=next_skel)
                 if err:

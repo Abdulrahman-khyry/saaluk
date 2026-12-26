@@ -33,6 +33,10 @@ try:
         KHALIL_VARIANT_RULES,
         METER_LATTICE_GRAMMAR,
         RARE_ZIHAF_MARKERS,
+        TATWEEL_CH,
+        _detect_corrupted_diacritics,
+        _has_dangling_sadr_end,
+        _rawi_matches,
         classify_tafila_zihaf,
         weights_to_khalil_symbols,
     )
@@ -48,6 +52,10 @@ except ImportError:
         KHALIL_VARIANT_RULES,
         METER_LATTICE_GRAMMAR,
         RARE_ZIHAF_MARKERS,
+        TATWEEL_CH,
+        _detect_corrupted_diacritics,
+        _has_dangling_sadr_end,
+        _rawi_matches,
         classify_tafila_zihaf,
         weights_to_khalil_symbols,
     )
@@ -217,16 +225,16 @@ class SaalukArudMCPServer:
             allow_rare_zihafat=allow_rare,
         )
         fr = self.auditor.audit_bayt(sadr, ajuz) if check_nahw else None
-        rawi_matches = (target_rawi is None) or (r.rawi == target_rawi)
+        rawi_ok = _rawi_matches(r.rawi, target_rawi)
         nahw_ok = True if fr is None else fr.ok
-        accepted = bool(r.valid and rawi_matches and nahw_ok)
+        accepted = bool(r.valid and rawi_ok and nahw_ok)
 
         return {
             "accepted": accepted,
             "mode": "classical" if allow_rare else "strict",
             "target_meter": target_meter,
             "target_rawi": target_rawi,
-            "rawi_matches": rawi_matches,
+            "rawi_matches": rawi_ok,
             "prosody": {
                 "valid": r.valid,
                 "detected_meter": r.detected_meter,
@@ -347,50 +355,61 @@ class SaalukArudMCPServer:
         allow_tasri = bool(args.get("allow_tasri", False))
         allow_rare = _parse_mode_rare(args.get("mode"), default_rare=False)
 
-        weights_list = self.verifier.syllabify_arabic_line(text, lengthen_final=True)
+        is_tadwir = (
+            text.rstrip().endswith(TATWEEL_CH) if role == "sadr" else text.lstrip().startswith(TATWEEL_CH)
+        )
+        corrupt_err = _detect_corrupted_diacritics(text)
+        dangling_sadr = (role == "sadr" and not is_tadwir and _has_dangling_sadr_end(text))
+
+        weights_list = self.verifier.syllabify_arabic_line(text, lengthen_final=not (role == "sadr" and is_tadwir))
         primary_w = weights_list[0] if weights_list else ""
         slash_sym, rhythm_sym = weights_to_khalil_symbols(primary_w)
-        arud_writing = self.verifier.to_arud_writing(text, lengthen_final=True)
+        arud_writing = self.verifier.to_arud_writing(text, lengthen_final=not (role == "sadr" and is_tadwir))
 
         meters_to_check = [target_meter] if target_meter else list(EVAL_METER_RANKING)
         matches = []
-        for m in meters_to_check:
-            rules = KHALIL_VARIANT_RULES.get(m, [])
-            for w in weights_list:
-                for v_idx, names, pats in self.verifier._parse_all_variant_matches(w, m):
-                    if not allow_rare and self.verifier._has_rare_zihaf(names):
-                        continue
-                    if names and "ثلم" in names[0]:
-                        continue
-                    rule = rules[v_idx] if v_idx < len(rules) else None
-                    end_pat = pats[-1]
-                    if role == "sadr" and rule is not None:
-                        if end_pat not in rule.valid_aruds and not (allow_tasri and end_pat in rule.valid_darbs):
+        if not corrupt_err and not dangling_sadr:
+            for m in meters_to_check:
+                rules = KHALIL_VARIANT_RULES.get(m, [])
+                for w in weights_list:
+                    for v_idx, names, pats in self.verifier._parse_all_variant_matches(w, m):
+                        if not allow_rare and self.verifier._has_rare_zihaf(names):
                             continue
-                    elif role == "ajuz" and rule is not None:
-                        if end_pat not in rule.valid_darbs:
+                        if names and "ثلم" in names[0]:
                             continue
-                    matches.append({
-                        "meter": m,
-                        "meter_ar": METER_LATTICE_GRAMMAR[m][0],
-                        "variant": rule.name if rule else "tam",
-                        "weights": w,
-                        "tafail": names,
-                        "zihafat": [
-                            classify_tafila_zihaf(t, m, is_end=(i == len(names) - 1))
-                            for i, t in enumerate(names)
-                        ],
-                        "end_pattern": end_pat,
-                        "darb_class": rule.darb_classes.get(end_pat) if rule else None,
-                    })
-                    break
-                if any(x["meter"] == m for x in matches):
-                    break
+                        rule = rules[v_idx] if v_idx < len(rules) else None
+                        end_pat = pats[-1]
+                        if role == "sadr" and rule is not None:
+                            if end_pat not in rule.valid_aruds and not (allow_tasri and end_pat in rule.valid_darbs):
+                                continue
+                        elif role == "ajuz" and rule is not None:
+                            if end_pat not in rule.valid_darbs:
+                                continue
+                        matches.append({
+                            "meter": m,
+                            "meter_ar": METER_LATTICE_GRAMMAR[m][0],
+                            "variant": rule.name if rule else "tam",
+                            "weights": w,
+                            "tafail": names,
+                            "zihafat": [
+                                classify_tafila_zihaf(t, m, is_end=(i == len(names) - 1))
+                                for i, t in enumerate(names)
+                            ],
+                            "end_pattern": end_pat,
+                            "darb_class": rule.darb_classes.get(end_pat) if rule else None,
+                        })
+                        break
+                    if any(x["meter"] == m for x in matches):
+                        break
 
-        hard_errs, soft_warns = self.auditor.audit_hemistich(text, is_ajuz=(role == "ajuz"))
+        hard_errs, soft_warns = self.auditor.audit_hemistich(text, is_ajuz=(role == "ajuz"), is_tadwir=is_tadwir)
         rawi, haraka, ridf = self.verifier.analyze_qafiya(text)
         diag = None
-        if target_meter and not matches:
+        if corrupt_err:
+            diag = f"تشكيل فاسد/مستحيل ({corrupt_err})."
+        elif dangling_sadr:
+            diag = "بتر أداة التعريف أو حرف متصل في نهاية الصدر بدون تدوير."
+        elif target_meter and not matches:
             diag = self.verifier._diagnose_hemistich_break(
                 primary_w,
                 target_meter,
@@ -424,7 +443,17 @@ class SaalukArudMCPServer:
         is_opening = bool(args.get("is_opening_bayt", True))
         req_darb = str(args.get("required_darb_class")).strip() if args.get("required_darb_class") else None
         req_haraka = str(args.get("required_rawi_haraka")).strip() if args.get("required_rawi_haraka") else None
-        req_ridf = args.get("required_ridf")
+        raw_req_ridf = args.get("required_ridf")
+        has_req_ridf = raw_req_ridf is not None
+        norm_req_ridf: Optional[str] = None
+        if has_req_ridf:
+            rv = str(raw_req_ridf).strip().lower()
+            if rv in ("", "none", "null", "لا يوجد"):
+                norm_req_ridf = None
+            elif rv in ("alif", "waw_ya"):
+                norm_req_ridf = rv
+            else:
+                raise ValueError("Parameter 'required_ridf' must be 'alif', 'waw_ya', or ''/'none'.")
         allow_rare = _parse_mode_rare(args.get("mode"), default_rare=False)
 
         r = self.verifier.evaluate_bayt(
@@ -451,6 +480,11 @@ class SaalukArudMCPServer:
             "mode": "classical" if allow_rare else "strict",
         })
 
+        s_tafail = r.sadr_tafail or (s_scan["matches"][0]["tafail"] if s_scan["matches"] else [])
+        a_tafail = r.ajuz_tafail or (a_scan["matches"][0]["tafail"] if a_scan["matches"] else [])
+        actual_darb_class = r.darb_class or (a_scan["matches"][0]["darb_class"] if a_scan["matches"] else None)
+        actual_darb_tafila = r.darb_tafila or (a_tafail[-1] if a_tafail else None)
+
         instructions: List[str] = []
         if not s_scan["prosody_valid"]:
             instructions.append(
@@ -468,13 +502,14 @@ class SaalukArudMCPServer:
         if a_scan["nahw_sarf_errors"]:
             instructions.append("أصلِح أخطاء النحو/الصرف/التشكيل في العجز: " + "؛ ".join(a_scan["nahw_sarf_errors"]))
 
-        if s_scan["prosody_valid"] and a_scan["prosody_valid"] and not r.valid:
+        pair_mismatch_only = bool(s_scan["prosody_valid"] and a_scan["prosody_valid"] and not r.valid)
+        if pair_mismatch_only:
             instructions.append(
                 "الشطران صحيحان منفردين لكن اقتران العروض بالضرب أو التام/المجزوء غير متوافق: "
                 + ("؛ ".join(r.diagnosis) if r.diagnosis else "تأكد من توافق العروض والضرب وعدم خلط التام بالمجزوء.")
             )
 
-        if target_rawi and r.rawi != target_rawi:
+        if target_rawi and not _rawi_matches(r.rawi, target_rawi):
             instructions.append(
                 f"صحّح القافية في آخر العجز: الروي الحالي ({r.rawi or '—'}) والمطلوب ({target_rawi})."
             )
@@ -482,13 +517,13 @@ class SaalukArudMCPServer:
             instructions.append(
                 f"صحّح حركة الروي (منعاً للإقواء): الحركة الحالية ({r.rawi_haraka}) والمطلوبة ({req_haraka})."
             )
-        if req_darb and r.valid and r.darb_class != req_darb:
+        if req_darb and actual_darb_class is not None and actual_darb_class != req_darb:
             instructions.append(
-                f"وحّد الضرب في القصيدة: الضرب الحالي ({r.darb_tafila}/{r.darb_class}) والمطلوب ({req_darb})."
+                f"وحّد الضرب في القصيدة: الضرب الحالي ({actual_darb_tafila}/{actual_darb_class}) والمطلوب ({req_darb})."
             )
-        if req_ridf is not None and r.ridf != (req_ridf or None):
+        if has_req_ridf and r.ridf != norm_req_ridf:
             instructions.append(
-                f"وحّد الردف (منعاً لسناد الردف): الردف الحالي ({r.ridf or 'لا يوجد'}) والمطلوب ({req_ridf or 'لا يوجد'})."
+                f"وحّد الردف (منعاً لسناد الردف): الردف الحالي ({r.ridf or 'لا يوجد'}) والمطلوب ({norm_req_ridf or 'لا يوجد'})."
             )
         if r.vocalization_ratio < 0.7:
             instructions.append(
@@ -499,23 +534,38 @@ class SaalukArudMCPServer:
         needs_ajuz = (
             (not a_scan["prosody_valid"])
             or bool(a_scan["nahw_sarf_errors"])
-            or (target_rawi is not None and r.rawi != target_rawi)
+            or (target_rawi is not None and not _rawi_matches(r.rawi, target_rawi))
             or (req_haraka is not None and r.rawi_haraka != req_haraka)
-            or (req_darb is not None and r.darb_class != req_darb)
+            or (req_darb is not None and actual_darb_class != req_darb)
+            or (has_req_ridf and r.ridf != norm_req_ridf)
         )
         fully_valid = (
             r.valid
             and fr.ok
-            and (target_rawi is None or r.rawi == target_rawi)
+            and (target_rawi is None or _rawi_matches(r.rawi, target_rawi))
             and (req_haraka is None or r.rawi_haraka == req_haraka)
             and (req_darb is None or r.darb_class == req_darb)
-            and (req_ridf is None or r.ridf == (req_ridf or None))
+            and (not has_req_ridf or r.ridf == norm_req_ridf)
         )
+
+        if needs_sadr:
+            sadr_action = "rewrite_sadr"
+        elif pair_mismatch_only:
+            sadr_action = "keep_if_pair_matches"
+        else:
+            sadr_action = "keep"
+
+        if needs_ajuz:
+            ajuz_action = "rewrite_ajuz"
+        elif pair_mismatch_only:
+            ajuz_action = "rewrite_ajuz"
+        else:
+            ajuz_action = "keep"
 
         return {
             "ready": fully_valid,
-            "sadr_action": "keep" if (not needs_sadr and r.valid) else ("keep_if_pair_matches" if not needs_sadr else "rewrite_sadr"),
-            "ajuz_action": "keep" if (not needs_ajuz and r.valid) else "rewrite_ajuz",
+            "sadr_action": sadr_action,
+            "ajuz_action": ajuz_action,
             "meter": target_meter,
             "meter_ar": METER_LATTICE_GRAMMAR[target_meter][0],
             "meter_rules": self._meter_rule_card(target_meter),
@@ -523,7 +573,7 @@ class SaalukArudMCPServer:
                 "arud_writing": r.sadr_arud_writing,
                 "weights": r.sadr_weights,
                 "symbols": r.sadr_symbols,
-                "tafail": r.sadr_tafail,
+                "tafail": s_tafail,
                 "valid_alone": s_scan["prosody_valid"],
                 "nahw_sarf_errors": s_scan["nahw_sarf_errors"],
             },
@@ -531,7 +581,7 @@ class SaalukArudMCPServer:
                 "arud_writing": r.ajuz_arud_writing,
                 "weights": r.ajuz_weights,
                 "symbols": r.ajuz_symbols,
-                "tafail": r.ajuz_tafail,
+                "tafail": a_tafail,
                 "valid_alone": a_scan["prosody_valid"],
                 "qafiya": r.qafiya_info,
                 "nahw_sarf_errors": a_scan["nahw_sarf_errors"],

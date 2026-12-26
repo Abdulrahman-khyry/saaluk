@@ -204,10 +204,47 @@ def test_scan_hemistich_and_diagnose_repair(srv: SaalukArudMCPServer) -> None:
         },
     })["result"]["structuredContent"]
     assert diag["ready"] is False
-    assert diag["sadr_analysis"]["valid_alone"] is True
-    assert diag["ajuz_analysis"]["valid_alone"] is False
+    assert diag["sadr_action"] == "keep"
     assert diag["ajuz_action"] == "rewrite_ajuz"
+    assert diag["sadr_analysis"]["valid_alone"] is True
+    assert diag["sadr_analysis"]["tafail"] == ["فَعُولُنْ", "مَفَاعِيلُنْ", "فَعُولُنْ", "مَفَاعِلُنْ"]
+    assert diag["ajuz_analysis"]["valid_alone"] is False
     assert len(diag["repair_instructions"]) >= 2
+
+    # Corrupted diacritics & dangling sadr article must fail scan_hemistich prosody_valid
+    sc_bad = _rpc(srv, "tools/call", {
+        "name": "scan_hemistich",
+        "arguments": {"text": "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهْاٌ", "target_meter": "kamil", "role": "sadr"},
+    })["result"]["structuredContent"]
+    assert sc_bad["prosody_valid"] is False and sc_bad["nahw_sarf_ok"] is False
+
+    # Required ridf mismatch must mark ajuz_action == "rewrite_ajuz"
+    diag_ridf = _rpc(srv, "tools/call", {
+        "name": "diagnose_and_guide_repair",
+        "arguments": {
+            "sadr": "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+            "ajuz": "بِسِقْطِ اللِّوَى بَيْنَ الدَّخُولِ فَحَوْمَلِ",
+            "target_meter": "tawil",
+            "target_rawi": "ل",
+            "required_ridf": "alif",
+        },
+    })["result"]["structuredContent"]
+    assert diag_ridf["ready"] is False
+    assert diag_ridf["sadr_action"] == "keep"
+    assert diag_ridf["ajuz_action"] == "rewrite_ajuz"
+
+    # Voweled ة (/t/) matches target_rawi="ت" in verify_bayt
+    vb_ta = _rpc(srv, "tools/call", {
+        "name": "verify_bayt",
+        "arguments": {
+            "sadr": "إِذَا الشَّعْبُ يَوْمًا أَرَادَ الْحَيَاةِ",
+            "ajuz": "فَلَا بُدَّ مِنْ كَسْرِ قَيْدِ الطُّغَاةِ",
+            "target_meter": "mutaqarib",
+            "target_rawi": "ت",
+            "mode": "strict",
+        },
+    })["result"]["structuredContent"]
+    assert vb_ta["accepted"] is True and vb_ta["rawi_matches"] is True
 
 
 def test_audit_nahw_sarf_and_list_meters_and_prompts_resources(srv: SaalukArudMCPServer) -> None:

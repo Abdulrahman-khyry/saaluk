@@ -328,3 +328,63 @@ def test_pronoun_ha_after_sukun_is_rawi(verifier: ArudVerifier) -> None:
     # Preceded by a voweled letter -> ه is wasl, preceding letter is rawi
     assert verifier.analyze_qafiya("رَسْمُهَا")[0] == "م"
     assert verifier.analyze_qafiya("دَمُهُ")[0] == "م"
+
+
+# ---------------------------------------------------------------------------
+# 7. E2E Orthography, Tanwin-on-Alif, Unwritten Alifs & Qafiya Phonology Audit
+# ---------------------------------------------------------------------------
+
+def test_tanwin_fath_on_final_alif_and_maqsura_normalized(verifier: ArudVerifier) -> None:
+    # Standard alternate Arabic orthography (صَبْراً / صَبْرَاً / كُلَيْباً / هُدَىً) must scan & rhyme identically
+    for s1, s2, meter in [
+        ("صَبْراً جَمِيلاً فَكُلُّ ذِي أَمَلٍ", "يَوْماً سَيَلْقَى مَا كَانَ يَنْتَظِرُ", "munsarih"),
+        ("صَبْرَاً جَمِيلَاً فَكُلُّ ذِي أَمَلٍ", "يَوْمَاً سَيَلْقَى مَا كَانَ يَنْتَظِرُ", "munsarih"),
+        ("يَا لَبَكْرٍ أَنْشِرُوا لِي كُلَيْباً", "يَا لَبَكْرٍ أَيْنَ أَيْنَ الْفِرَارُ", "madid"),
+    ]:
+        res = verifier.evaluate_bayt(s1, s2, target_meter=meter, allow_rare_zihafat=False)
+        assert res.valid and res.detected_meter == meter
+    assert verifier.analyze_qafiya("كِتَاباً") == ("ب", "fatha", "alif")
+    assert verifier.analyze_qafiya("كِتَابَاً") == ("ب", "fatha", "alif")
+    assert verifier.analyze_qafiya("هُدَىً") == ("د", "fatha", None)
+    # Corrupted tanwin on bare alif (اٌ / اٍ / قْاً) must still be rejected!
+    for bad_w in ("نَوَاهْاٌ", "كِتَاباٍ", "مُحَرَّقْاً"):
+        r_bad = verifier.evaluate_bayt(
+            "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+            f"بِسِقْطِ اللِّوَى بَيْنَ الدَّخُولِ {bad_w}",
+            target_meter="tawil",
+        )
+        assert not r_bad.valid and "corrupted_diacritics" in r_bad.notes
+
+
+def test_samawat_lakinni_and_qafiya_phonology(verifier: ArudVerifier) -> None:
+    assert verifier.syllabify_arabic_line("السَّمَوَاتِ", False) == ["HLHHL"]
+    assert verifier.syllabify_arabic_line("وَالسَّمَوَاتِ", False) == ["HLHHL"]
+    assert verifier.syllabify_arabic_line("لِلسَّمَوَاتِ", False) == ["HLHHL"]
+    assert verifier.syllabify_arabic_line("لَكِنِّي", False) == ["HHH"]
+    assert verifier.syllabify_arabic_line("وَلَكِنِّي", False) == ["LHHH"]
+    assert verifier.syllabify_arabic_line("أَللَّهُ", False) == ["HHL"]
+
+    # Root-hā', unwritten-alif, and alif-madda (آ) Qafiya accuracy
+    assert verifier.analyze_qafiya("بِاللَّهِ") == ("ه", "kasra", "alif")
+    assert verifier.analyze_qafiya("الْإِلَهِ") == ("ه", "kasra", "alif")
+    assert verifier.analyze_qafiya("السَّفَهِ") == ("ه", "kasra", None)
+    assert verifier.analyze_qafiya("الْوَلَهِ") == ("ه", "kasra", None)
+    assert verifier.analyze_qafiya("الرَّحْمَنِ") == ("ن", "kasra", "alif")
+    assert verifier.analyze_qafiya("الْقُرْآنِ") == ("ن", "kasra", "alif")
+    assert verifier.analyze_qafiya("الْمَآبِ") == ("ب", "kasra", "alif")
+    assert verifier.analyze_qafiya("دَاوُدِ") == ("د", "kasra", "waw_ya")
+    assert verifier.analyze_qafiya_full("ذَلِكَ")["tasis"] is True
+    assert verifier.analyze_qafiya_full("الْآخِرِ")["tasis"] is True
+
+    # Voweled ة (/t/) vs pause ةْ (/h/ wasl), and poem unity between ـةِ and ـتِ
+    assert verifier.analyze_qafiya("السَّلَامَةِ") == ("ة", "kasra", None)
+    assert verifier.analyze_qafiya("رَحْمَةْ") == ("م", "fatha", None)
+    pr_ta = verifier.evaluate_poem(
+        [
+            ("إِذَا الشَّعْبُ يَوْمًا أَرَادَ الْحَيَاةِ", "فَلَا بُدَّ مِنْ كَسْرِ قَيْدِ الطُّغَاةِ"),
+            ("وَمَنْ يَطْلُبِ الْمَجْدَ يَسْمُو بِعَزْمٍ", "وَلَا يَرْهَبُ السَّيْفَ عِنْدَ الْمَمَاتِ"),
+        ],
+        target_meter="mutaqarib",
+        target_rawi="ت",
+    )
+    assert pr_ta.valid and pr_ta.rawi_consistent and not pr_ta.sinad_ridf_detected

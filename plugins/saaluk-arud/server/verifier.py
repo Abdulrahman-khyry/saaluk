@@ -67,14 +67,40 @@ NON_AR_RE = re.compile(r"[^\u0621-\u063A\u0641-\u064A\u0671\u064B-\u0652\u0670\u
 DIAC_STRIP_RE = re.compile(r"[\u064B-\u0652\u0670\u06E5\u06E6\u0640]")
 PUNCT_STRIP = '،؛؟!.:"«»()[]{}-—'
 
-# Root-hā' words (bare skeleton) where final ـهُ/ـهِ is NEVER the 3sg pronoun and
-# must NEVER receive optional pronoun-hā' ishba' inside a hemistich.
+# Root-hā' words (bare skeleton) where final ـهُ/ـهِ/ـهَ is NEVER the 3sg pronoun and
+# must NEVER receive optional pronoun-hā' ishba' or be stripped as pronoun wasl in Qafiya.
+# Note: bare "وله" is intentionally omitted here because وَلَهُ ("and for him") is homographic;
+# definite "الوله" is unambiguously the noun الْوَلَه and is matched via _ROOT_HA_DEF_STEMS.
 ROOT_HA_SKELETONS: FrozenSet[str] = frozenset({
-    "الله", "والله", "بالله", "فالله", "تالله", "لله", "ولله", "فلله",
+    "الله", "ألله", "والله", "بالله", "فالله", "تالله", "لله", "ولله", "فلله",
     "إله", "اله", "وإله", "واله", "بإله", "لإله", "الإله", "الاله",
-    "سفه", "وله", "بله", "شفه", "نبه", "تيه", "وجه", "فقه", "شبه",
-    "كره", "جاه", "مياه", "تجاه", "متاه", "جباه", "شفاه",
+    "سفه", "بله", "شفه", "نبه", "تيه", "وجه", "فقه", "شبه",
+    "كره", "شره", "عته", "نزه", "تفه",
+    "جاه", "مياه", "تجاه", "متاه", "جباه", "شفاه", "وجوه", "انتباه", "اشتباه",
 })
+
+_ROOT_HA_DEF_STEMS: FrozenSet[str] = frozenset({
+    "الله", "إله", "اله", "سفه", "وله", "بله", "شفه", "نبه", "تيه", "وجه", "فقه",
+    "شبه", "كره", "شره", "عته", "نزه", "تفه", "جاه", "مياه", "متاه", "جباه",
+    "شفاه", "وجوه", "نزاه", "انتباه", "اشتباه",
+})
+
+
+def _is_root_ha_word(raw_skel: str) -> bool:
+    """True if `raw_skel` ends with an original lexical root hā' rather than pronoun ـهُ/ـهِ."""
+    if raw_skel in ROOT_HA_SKELETONS:
+        return True
+    for pref in ("وال", "فال", "بال", "كال", "ولل", "فلل", "ال", "لل"):
+        if raw_skel.startswith(pref) and raw_skel[len(pref):] in _ROOT_HA_DEF_STEMS:
+            return True
+    return False
+
+
+def _rawi_matches(actual: Optional[str], expected: Optional[str]) -> bool:
+    """Compare two rawi letters, equating voweled ة (/t/) with ت."""
+    if expected is None or actual == expected:
+        return True
+    return {actual, expected} == {"ت", "ة"}
 
 # Classical lexical phonetic overrides (keys are in canonical diacritic order: SHADDA before vowel)
 _RAW_LEXICAL_PHONETIC_OVERRIDES: Dict[str, str] = {
@@ -117,26 +143,29 @@ _ALLAH_CLITICS: Dict[str, str] = {
 
 
 def _canonicalize_word_diacritics(word: str) -> str:
-    """Strip interior tatweel and sort each letter's diacritics canonically: SHADDA -> vowel -> dagger/sila."""
+    """Strip interior tatweel, sort each letter's diacritics canonically (SHADDA -> vowel -> dagger/sila),
+    and normalize standard word-final tanwin-fath on alif/maqsura (صَبْراً / صَبْرَاً / هُدَىً -> صَبْرًا / هُدًى).
+    """
     w = word.replace(TATWEEL_CH, "")
-    out: List[str] = []
+    letters: List[Tuple[str, List[str]]] = []
     cur_letter = ""
     cur_diacs: List[str] = []
 
     def _flush() -> None:
         if not cur_letter:
             return
-        out.append(cur_letter)
+        ordered: List[str] = []
         if cur_diacs:
             sh = [d for d in cur_diacs if d == SHADDA_CH]
             pv = [d for d in cur_diacs if d in PRIMARY_VOWELS]
             ex = [d for d in cur_diacs if d in (DAGGER_CH, SILA_W_CH, SILA_Y_CH)]
             if sh:
-                out.append(SHADDA_CH)
+                ordered.append(SHADDA_CH)
             if pv:
-                out.append(pv[0])
+                ordered.append(pv[0])
             if ex:
-                out.append(ex[0])
+                ordered.append(ex[0])
+        letters.append((cur_letter, ordered))
 
     for ch in w:
         if ch in DIACS:
@@ -146,7 +175,25 @@ def _canonicalize_word_diacritics(word: str) -> str:
             cur_letter = ch
             cur_diacs = []
     _flush()
-    return "".join(out)
+
+    # Normalize word-final (C [optional FATHA]) + (ا/ى + TAN_F) -> (C + TAN_F) + (bare ا/ى)
+    if len(letters) >= 2:
+        last_ch, last_ds = letters[-1]
+        prev_ch, prev_ds = letters[-2]
+        if (
+            last_ch in ("ا", "ى")
+            and last_ds == [TAN_F]
+            and prev_ch in LETTERS
+            and prev_ch not in ("ا", "ى", "آ")
+            and not (set(prev_ds) & {DAMMA_CH, KASRA_CH, SUKUN_CH, TAN_F, TAN_D, TAN_K})
+        ):
+            new_prev = [d for d in prev_ds if d == SHADDA_CH] + [TAN_F] + [
+                d for d in prev_ds if d in (DAGGER_CH, SILA_W_CH, SILA_Y_CH)
+            ]
+            letters[-2] = (prev_ch, new_prev)
+            letters[-1] = (last_ch, [])
+
+    return "".join(ch + "".join(ds) for ch, ds in letters)
 
 
 # Canonicalize every key & pattern at import time so Unicode diacritic ordering can never mismatch
@@ -154,10 +201,22 @@ LEXICAL_PHONETIC_OVERRIDES: Dict[str, str] = {
     _canonicalize_word_diacritics(k): _canonicalize_word_diacritics(v)
     for k, v in _RAW_LEXICAL_PHONETIC_OVERRIDES.items()
 }
-_LAKINNA_PREFIXES: Tuple[str, ...] = tuple(_canonicalize_word_diacritics(s) for s in ("لَكِنَّ", "لٰكِنَّ"))
+_LAKINNA_MAP: Tuple[Tuple[str, str], ...] = (
+    (_canonicalize_word_diacritics("لَكِنَّ"), _canonicalize_word_diacritics("لَاكِنَّ")),
+    (_canonicalize_word_diacritics("لٰكِنَّ"), _canonicalize_word_diacritics("لَاكِنَّ")),
+    (_canonicalize_word_diacritics("لَكِنِّ"), _canonicalize_word_diacritics("لَاكِنِّ")),
+    (_canonicalize_word_diacritics("لٰكِنِّ"), _canonicalize_word_diacritics("لَاكِنِّ")),
+)
 _ILAH_PREFIXES: Tuple[str, ...] = tuple(_canonicalize_word_diacritics(s) for s in ("إِلَه", "إِلٰه", "الْإِلَه", "الْإِلٰه"))
 _RAHMAN_PREFIXES: Tuple[str, ...] = tuple(_canonicalize_word_diacritics(s) for s in ("الرَّحْمَن", "الرَّحْمٰن"))
-_SAMAWAT_PREFIXES: Tuple[str, ...] = tuple(_canonicalize_word_diacritics(s) for s in ("السَّمَوَات", "السَّمٰوَات", "سَمَوَات", "سَمٰوَات"))
+_SAMAWAT_MAP: Tuple[Tuple[str, str], ...] = (
+    (_canonicalize_word_diacritics("السَّمَوَات"), _canonicalize_word_diacritics("السَّمَاوَات")),
+    (_canonicalize_word_diacritics("السَّمٰوَات"), _canonicalize_word_diacritics("السَّمَاوَات")),
+    (_canonicalize_word_diacritics("لِلسَّمَوَات"), _canonicalize_word_diacritics("لِلسَّمَاوَات")),
+    (_canonicalize_word_diacritics("لِلسَّمٰوَات"), _canonicalize_word_diacritics("لِلسَّمَاوَات")),
+    (_canonicalize_word_diacritics("سَمَوَات"), _canonicalize_word_diacritics("سَمَاوَات")),
+    (_canonicalize_word_diacritics("سَمٰوَات"), _canonicalize_word_diacritics("سَمَاوَات")),
+)
 
 
 def _expand_phonetic_word(raw_w: str) -> str:
@@ -168,10 +227,13 @@ def _expand_phonetic_word(raw_w: str) -> str:
 
     skel = DIAC_STRIP_RE.sub("", w)
 
-    # 1. Divine name اللَّه / اللَّهُمَّ (all diacritic variants: اللَّهِ, اللّٰهِ, اللّهِ, اللهِ, and clitics)
+    # 1. Divine name اللَّه / اللَّهُمَّ (all diacritic variants: اللَّهِ, اللّٰهِ, اللّهِ, اللهِ, أَللَّهُ, and clitics)
     if skel in ("الله", "ٱلله"):
         tail = w[w.rfind("ه") + 1:]
         return "الْلَاه" + tail
+    if skel == "ألله":
+        tail = w[w.rfind("ه") + 1:]
+        return "أَلْلَاه" + tail
     if skel in ("اللهم", "ٱللهم"):
         tail = w[w.rfind("ه") + 1:]
         return "الْلَاه" + tail
@@ -193,35 +255,38 @@ def _expand_phonetic_word(raw_w: str) -> str:
         tail = w[w.rfind("ه") + 1:]
         return f"{c0}{v0}لْلَاه{tail}"
 
-    # 2. Clitic-prefixed lexical overrides (e.g., وَهَذَا, بِهَذِهِ, كَذَلِكَ, وَلَكِنْ, بِالرَّحْمَنِ, وَأُولَئِكَ)
+    # 2. Clitic-prefixed lexical overrides (e.g., وَهَذَا, بِهَذِهِ, كَذَلِكَ, وَلَكِنِّي, بِالرَّحْمَنِ, وَالسَّمَوَاتِ)
     for pref in _CLITIC_PREFIXES:
         if w.startswith(pref) and len(w) > len(pref) + 1:
             rest = w[len(pref):]
             if rest in LEXICAL_PHONETIC_OVERRIDES:
                 return pref + LEXICAL_PHONETIC_OVERRIDES[rest]
-            for lk in _LAKINNA_PREFIXES:
-                if rest.startswith(lk):
-                    return pref + _canonicalize_word_diacritics("لَاكِنَّ") + rest[len(lk):]
+            for lk_src, lk_dst in _LAKINNA_MAP:
+                if rest.startswith(lk_src):
+                    return pref + lk_dst + rest[len(lk_src):]
             for il in _ILAH_PREFIXES:
                 if rest.startswith(il):
                     return pref + il[:-1] + "اه" + rest[len(il):]
             for rh in _RAHMAN_PREFIXES:
                 if rest.startswith(rh):
                     return pref + _canonicalize_word_diacritics("الرَّحْمَان") + rest[len(rh):]
+            for sm_src, sm_dst in _SAMAWAT_MAP:
+                if rest.startswith(sm_src):
+                    return pref + sm_dst + rest[len(sm_src):]
 
-    # 3. Stem-level prefixes without clitics: لَكِنَّ+pronoun, إِلَه+suffix, الرَّحْمَن, السَّمَوَات
-    for lk in _LAKINNA_PREFIXES:
-        if w.startswith(lk):
-            return _canonicalize_word_diacritics("لَاكِنَّ") + w[len(lk):]
+    # 3. Stem-level prefixes without clitics: لَكِنَّ/لَكِنِّ+pronoun, إِلَه+suffix, الرَّحْمَن, السَّمَوَات
+    for lk_src, lk_dst in _LAKINNA_MAP:
+        if w.startswith(lk_src):
+            return lk_dst + w[len(lk_src):]
     for il in _ILAH_PREFIXES:
         if w.startswith(il):
             return il[:-1] + "اه" + w[len(il):]
     for rh in _RAHMAN_PREFIXES:
         if w.startswith(rh):
             return _canonicalize_word_diacritics("الرَّحْمَان") + w[len(rh):]
-    for sm in _SAMAWAT_PREFIXES:
-        if w.startswith(sm):
-            return sm[:-3] + "اوَات" + w[len(sm):]
+    for sm_src, sm_dst in _SAMAWAT_MAP:
+        if w.startswith(sm_src):
+            return sm_dst + w[len(sm_src):]
 
     return w
 
@@ -267,9 +332,15 @@ def _detect_corrupted_diacritics(text: str) -> Optional[str]:
         if err:
             return err
 
-        # Check cross-letter impossible sequences (sukun + bare ا/ى except word-final ـَوْا, or double sukun inside word)
+        # Check canonicalized graphemes: after valid word-final اً/ىً shifts to Cًا/Cًى,
+        # bare ا/ى must carry NO vowel/tanwin/sukun/shadda (catches اٌ، اٍ، مُحَرَّقْاً).
         g = EvalArudVerifier._segment_word_graphemes(_canonicalize_word_diacritics(raw_w))
         n = len(g)
+        for ch, ds in g:
+            if ch in ("ا", "ى") and (
+                ds & {FATHA_CH, DAMMA_CH, KASRA_CH, SUKUN_CH, SHADDA_CH, TAN_F, TAN_D, TAN_K}
+            ):
+                return f"vowel_on_bare_alif:{raw_w}"
         for i in range(n - 1):
             ch, ds = g[i]
             nch, nds = g[i + 1]
@@ -1305,7 +1376,7 @@ class EvalArudVerifier:
                         and ch == "ه"
                         and bool(ds & {DAMMA_CH, KASRA_CH})
                         and prev_is_short_vowel
-                        and raw_skel not in ROOT_HA_SKELETONS
+                        and not _is_root_ha_word(raw_skel)
                     ):
                         stream.append((("C", "V", "M"), ("C", "V")))
                     elif (
@@ -1549,7 +1620,10 @@ class EvalArudVerifier:
         words = [w for w in clean.split() if w]
         if not words:
             return None, None, None
-        g = EvalArudVerifier._segment_word_graphemes(_canonicalize_word_diacritics(words[-1]))
+        raw_last = words[-1]
+        raw_skel = DIAC_STRIP_RE.sub("", raw_last)
+        is_root_ha = _is_root_ha_word(raw_skel)
+        g = EvalArudVerifier._segment_word_graphemes(_expand_phonetic_word(raw_last))
         if not g:
             return None, None, None
 
@@ -1557,14 +1631,18 @@ class EvalArudVerifier:
         haraka = "sukun"
 
         # Strip wasl letters (alif-fariqa ـُوا, final madd ا/ى/ي/و, or pronoun/pause ه/ة)
-        # Classical Khalil Qafiya law: pronoun hā' (ـه / ـها) is wasl ONLY when the preceding
-        # letter is voweled (متحرك); if preceded by sukun or madd (e.g. فَانْتَفَتْهُ, تَعُقْهَا, مُرْهْ),
-        # the ه itself IS the rawi!
+        # Classical Khalil Qafiya laws:
+        #   1. Pronoun hā' (ـه / ـها) is wasl ONLY when NOT a lexical root hā' (اللَّهِ / السَّفَهِ / كَرِهَ)
+        #      AND preceded by a short vowel (متحرك); after sukun/madd (فَانْتَفَتْهُ / تَعُقْهَا / فِيهِ), ه IS the rawi.
+        #   2. Ta-marbuta (ة) is silent pause hā'-wasl ONLY when quiescent (رَحْمَةْ); when voweled
+        #      (الْحَيَاةَ / السَّلَامَةِ / الْكِتَابَةِ), it is pronounced /t/ and is itself the rawi.
         def _prev_is_voweled(pos: int) -> bool:
             if pos < 0:
                 return False
             pc, pds = g[pos]
-            if pc in ("ا", "ى") and not pds:
+            if pc in ("ا", "ى", "آ") and not pds:
+                return False
+            if DAGGER_CH in pds:
                 return False
             return bool(pds & {FATHA_CH, DAMMA_CH, KASRA_CH}) and (SUKUN_CH not in pds)
 
@@ -1592,15 +1670,15 @@ class EvalArudVerifier:
             idx -= 1
             c, ds = g[idx]
             haraka = "damma"
-        elif c == "ه" and idx > 0 and _prev_is_voweled(idx - 1):
+        elif c == "ه" and not is_root_ha and idx > 0 and _prev_is_voweled(idx - 1):
             idx -= 1
             c, ds = g[idx]
-        elif c == "ة" and idx > 0 and _prev_is_voweled(idx - 1):
+        elif c == "ة" and (SUKUN_CH in ds or not ds) and idx > 0 and _prev_is_voweled(idx - 1):
             idx -= 1
             c, ds = g[idx]
 
-        # Handle ـهَا suffix: strip ه only when the letter before ه is voweled (not تَعُقْهَا!)
-        if c == "ه" and idx > 0 and g[-1][0] == "ا" and _prev_is_voweled(idx - 1):
+        # Handle ـهَا suffix: strip ه only when not root hā' and letter before ه is voweled (not تَعُقْهَا / مِيَاهَا!)
+        if c == "ه" and not is_root_ha and idx > 0 and g[-1][0] == "ا" and _prev_is_voweled(idx - 1):
             idx -= 1
             c, ds = g[idx]
 
@@ -1613,11 +1691,11 @@ class EvalArudVerifier:
         elif SUKUN_CH in ds:
             haraka = "sukun"
 
-        # Detect Ridf (long vowel immediately preceding Rawi)
+        # Detect Ridf (long vowel immediately preceding Rawi, including آ = أَ+ا and dagger alif ـٰ)
         ridf: Optional[str] = None
         if idx >= 1:
             pc, pds = g[idx - 1]
-            if pc == "ا" and not pds:
+            if (pc == "ا" and not pds) or pc == "آ" or (DAGGER_CH in pds):
                 ridf = "alif"
             elif pc in ("و", "ي") and not pds:
                 ridf = "waw_ya"
@@ -1768,15 +1846,29 @@ class EvalArudVerifier:
         rawi, haraka, ridf = EvalArudVerifier.analyze_qafiya(ajuz)
         clean = NON_AR_RE.sub(" ", ajuz.replace(TATWEEL_CH, "").strip())
         words = [w for w in clean.split() if w]
-        g = EvalArudVerifier._segment_word_graphemes(_canonicalize_word_diacritics(words[-1])) if words else []
+        g = EvalArudVerifier._segment_word_graphemes(_expand_phonetic_word(words[-1])) if words else []
 
         # Locate rawi index for ta'sis / wasl analysis
         rawi_idx = len(g) - 1
         wasl = "لا يوجد"
         if g:
             last_c, last_ds = g[-1]
-            if last_c == "ه" and rawi != "ه":
+            if (
+                last_c == "ا"
+                and not last_ds
+                and len(g) >= 3
+                and g[-2][0] == "و"
+                and not g[-2][1]
+                and DAMMA_CH in g[-3][1]
+                and rawi != "و"
+            ):
+                wasl = "واو جماعة (وصل)"
+                rawi_idx -= 2
+            elif last_c == "ه" and rawi != "ه":
                 wasl = "هاء وصل"
+                rawi_idx -= 1
+            elif last_c == "ة" and rawi != "ة":
+                wasl = "هاء تأنيث (وقفاً)"
                 rawi_idx -= 1
             elif last_c == "ا" and not last_ds and len(g) >= 2 and g[-2][0] == "ه" and rawi != "ه":
                 wasl = "هاء وصل وألف خروج"
@@ -1797,11 +1889,12 @@ class EvalArudVerifier:
             elif haraka == "kasra":
                 wasl = "ياء إشباع (وقفاً)"
 
-        # Detect ألف التأسيس (alif separated from rawi by exactly 1 consonant = الدخيل)
+        # Detect ألف التأسيس (alif — including آ = أَ+ا and dagger alif ـٰ — separated from rawi by 1 consonant = الدخيل)
         tasis = False
         dakhil: Optional[str] = None
         if rawi_idx >= 2 and ridf is None:
-            if g[rawi_idx - 2][0] == "ا" and not g[rawi_idx - 2][1]:
+            tc, tds = g[rawi_idx - 2]
+            if (tc == "ا" and not tds) or tc == "آ" or (DAGGER_CH in tds):
                 tasis = True
                 dakhil = g[rawi_idx - 1][0]
 
@@ -2030,7 +2123,7 @@ class EvalArudVerifier:
         qafiya_matches = (
             not is_tadwir
             and rawi is not None
-            and s_rawi == rawi
+            and _rawi_matches(s_rawi, rawi)
             and s_haraka == haraka
             and s_ridf == ridf
         )
@@ -2297,7 +2390,7 @@ class EvalArudVerifier:
 
         if not first_res.valid:
             errors.append(f"bayt_1: prosody invalid ({', '.join(first_res.notes) or 'meter_mismatch'})")
-        if target_rawi and first_res.rawi != target_rawi:
+        if target_rawi and not _rawi_matches(first_res.rawi, target_rawi):
             errors.append(f"bayt_1: rawi mismatch (got {first_res.rawi}, expected {target_rawi})")
 
         used_rhymes: Set[str] = set()
@@ -2307,7 +2400,7 @@ class EvalArudVerifier:
 
         meter_consistent = first_res.valid
         darb_consistent = True
-        rawi_consistent = (target_rawi is None) or (first_res.rawi == target_rawi)
+        rawi_consistent = (target_rawi is None) or _rawi_matches(first_res.rawi, target_rawi)
         iqwaa_detected = False
         sinad_ridf_detected = False
         sinad_tasis_detected = False
@@ -2344,7 +2437,7 @@ class EvalArudVerifier:
                         f"!= {poem_darb_tafila}/{poem_darb_class})"
                     )
 
-            if poem_rawi is not None and res.rawi != poem_rawi:
+            if poem_rawi is not None and not _rawi_matches(res.rawi, poem_rawi):
                 rawi_consistent = False
                 errors.append(f"bayt_{idx}: rawi mismatch ({res.rawi} != {poem_rawi})")
             if poem_haraka is not None and res.rawi_haraka != poem_haraka:

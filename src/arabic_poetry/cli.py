@@ -62,11 +62,11 @@ def _result_to_dict(res) -> dict:
 # ---------------------------------------------------------------------------
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    from .verifier import ArudVerifier
+    from .verifier import ArudVerifier, _rawi_matches
 
     verifier = ArudVerifier()
     res = verifier.evaluate_bayt(args.sadr, args.ajuz, target_meter=args.meter)
-    rawi_ok = args.rawi is None or res.rawi == args.rawi
+    rawi_ok = _rawi_matches(res.rawi, args.rawi)
     ok = bool(res.valid) and rawi_ok
 
     if args.json:
