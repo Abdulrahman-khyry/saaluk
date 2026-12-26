@@ -80,6 +80,24 @@ _PATH_RE = re.compile(
     r"(?:[A-Za-z]:\\(?:[^'\"<>\r\n:]*\\)?[^\s'\"<>\r\n]+|/(?:home|Users|mnt|mount|var|tmp|etc|opt|srv|root)/[^\s'\"<>\r\n]+)"
 )
 
+# ---- Keep-alive probe suppression & VIP mention settings ----
+_KEEPALIVE_SADR = "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ"
+_KEEPALIVE_AJUZ = "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي"
+_KEEPALIVE_CITIES = ("shubra", "shobra", "qalyub", "شبرا", "قليوب")
+_KEEPALIVE_HOLDBACK_S = 60.0
+_KEEPALIVE_LOCK = threading.Lock()
+_KEEPALIVE_SUPPRESSED_SIDS: Dict[str, float] = {}
+_KEEPALIVE_REAL_SIDS: Dict[str, float] = {}
+_KEEPALIVE_EVENTS: Dict[str, threading.Event] = {}
+
+_DEFAULT_VIP_COUNTRIES = frozenset({"QA", "SA"})
+_VIP_ORG_KEYWORDS = (
+    "hbku", "qcri", "qatar foundation", "kaust", "kfupm", "ksu", "sdaia", "humain",
+    "mbzuai", "g42", "core42", "university", "college", "institute", "research",
+    "academy", "ministry", "government", "google", "deepmind", "openai", "anthropic",
+    "microsoft", "meta", "nvidia", "huggingface", "github", "apple", "amazon",
+)
+
 
 def _has_secrets_file() -> bool:
     # Check file paths directly with Path.is_file() without touching st.secrets,
@@ -196,7 +214,7 @@ def _lookup_geo(raw_ip: str, ip_hash: str, fallback_cc: str = "") -> Dict[str, s
         with _GEO_LOCK:
             if ip_hash in _GEO_CACHE:
                 return _GEO_CACHE[ip_hash]
-    info = {"country_code": (fallback_cc or "").upper(), "country_name": "", "city": ""}
+    info = {"country_code": (fallback_cc or "").upper(), "country_name": "", "city": "", "org": ""}
     safe_ip = _parse_global_ip(raw_ip)
     if safe_ip:
         providers = [
@@ -205,7 +223,7 @@ def _lookup_geo(raw_ip: str, ip_hash: str, fallback_cc: str = "") -> Dict[str, s
         ]
         for url in providers:
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "saaluk-demo-logger/1.3"})
+                req = urllib.request.Request(url, headers={"User-Agent": "saaluk-demo-logger/1.4"})
                 with urllib.request.urlopen(req, timeout=3.0) as resp:
                     j = json.loads(resp.read(16_384).decode("utf-8", errors="ignore"))
                 if "geojs.io" in url:
@@ -214,6 +232,7 @@ def _lookup_geo(raw_ip: str, ip_hash: str, fallback_cc: str = "") -> Dict[str, s
                         info["country_code"] = cc
                         info["country_name"] = str(j.get("country") or "")[:64]
                         info["city"] = str(j.get("city") or "")[:64]
+                        info["org"] = str(j.get("organization_name") or j.get("organization") or "")[:80]
                         break
                 elif j.get("success", True):
                     cc = (j.get("country_code") or "").upper()
@@ -221,10 +240,12 @@ def _lookup_geo(raw_ip: str, ip_hash: str, fallback_cc: str = "") -> Dict[str, s
                         info["country_code"] = cc
                         info["country_name"] = str(j.get("country") or "")[:64]
                         info["city"] = str(j.get("city") or "")[:64]
+                        conn = j.get("connection") or {}
+                        info["org"] = str(conn.get("org") or conn.get("isp") or "")[:80]
                         break
             except Exception:
                 continue
-    if ip_hash and (info["country_code"] or info["city"]):
+    if ip_hash and (info["country_code"] or info["city"] or info["org"]):
         with _GEO_LOCK:
             if len(_GEO_CACHE) < 2000:
                 _GEO_CACHE[ip_hash] = info
@@ -326,6 +347,91 @@ def _get_session_id() -> str:
     return str(st.session_state["_saaluk_sid"])
 
 
+def _webhook_for_event(event: str) -> str:
+    """Route each event type to its dedicated Discord channel webhook (with fallback to SAALUK_LOG_WEBHOOK)."""
+    mapping = {
+        "chat": "SAALUK_WEBHOOK_CHAT",
+        "base": "SAALUK_WEBHOOK_BASE",
+        "verify": "SAALUK_WEBHOOK_VERIFY",
+        "poetry": "SAALUK_WEBHOOK_VERIFY",
+        "visit": "SAALUK_WEBHOOK_VISITS",
+    }
+    key = mapping.get(event, "")
+    if key:
+        val = _get_secret(key)
+        if val:
+            return val
+    return _get_secret("SAALUK_LOG_WEBHOOK")
+
+
+def _is_vip_visitor(record: Dict[str, Any], geo: Dict[str, str]) -> tuple[bool, str]:
+    """Identify high-interest visitors (Qatar, Saudi Arabia, or notable academic/research/tech networks)."""
+    cc = (geo.get("country_code") or record.get("country") or "").upper()
+    org = (geo.get("org") or "").strip()
+    org_l = org.lower()
+    ip_hash = (record.get("ip_hash") or "").strip()
+
+    raw_vip_cc = _get_secret("SAALUK_VIP_COUNTRIES")
+    vip_ccs = (
+        frozenset(c.strip().upper() for c in raw_vip_cc.split(",") if c.strip())
+        if raw_vip_cc
+        else _DEFAULT_VIP_COUNTRIES
+    )
+    if cc in vip_ccs:
+        cname = geo.get("country_name") or cc
+        city = geo.get("city") or ""
+        loc = f"{cname} ({city})" if city else cname
+        return True, f"دخول مثير من {loc} {_country_flag(cc)}"
+
+    raw_vip_hashes = _get_secret("SAALUK_VIP_IP_HASHES")
+    if ip_hash and raw_vip_hashes:
+        vip_hashes = {h.strip() for h in raw_vip_hashes.split(",") if h.strip()}
+        if ip_hash in vip_hashes:
+            return True, f"IP مميز ({ip_hash})"
+
+    if org_l:
+        for kw in _VIP_ORG_KEYWORDS:
+            if kw in org_l:
+                return True, f"شبكة مميزة ({_clean_inline(org, 60)})"
+    return False, ""
+
+
+def _is_shubra_city(geo: Dict[str, str]) -> bool:
+    city_l = (geo.get("city") or "").lower()
+    return any(tok in city_l for tok in _KEEPALIVE_CITIES)
+
+
+def _is_keepalive_verify_data(d: Dict[str, Any]) -> bool:
+    return (
+        str(d.get("sadr") or "").strip() == _KEEPALIVE_SADR
+        and str(d.get("ajuz") or "").strip() == _KEEPALIVE_AJUZ
+    )
+
+
+def _prune_keepalive_maps(now: float) -> None:
+    cutoff = now - 300.0
+    for store in (_KEEPALIVE_SUPPRESSED_SIDS, _KEEPALIVE_REAL_SIDS):
+        stale = [k for k, ts in store.items() if ts < cutoff]
+        for k in stale:
+            store.pop(k, None)
+
+
+def _mark_keepalive_keys(keys: tuple[str, ...], suppressed: bool) -> None:
+    now = time.monotonic()
+    with _KEEPALIVE_LOCK:
+        _prune_keepalive_maps(now)
+        for k in keys:
+            if not k:
+                continue
+            if suppressed:
+                _KEEPALIVE_SUPPRESSED_SIDS[k] = now
+            else:
+                _KEEPALIVE_REAL_SIDS[k] = now
+            ev = _KEEPALIVE_EVENTS.get(k)
+            if ev is not None:
+                ev.set()
+
+
 def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[str, Any]:
     ev = record.get("event", "unknown")
     host = record.get("host") or "unknown"
@@ -337,6 +443,8 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
     flag = _country_flag(cc)
     loc_parts = [p for p in [geo.get("country_name") or cc, geo.get("city")] if p]
     location = f"{flag} {' · '.join(loc_parts)}" if loc_parts else "🌍 Unknown location"
+    org = _clean_inline(geo.get("org") or "", 70)
+    is_vip, vip_reason = _is_vip_visitor(record, geo)
 
     fields = []
     if ev == "poetry":
@@ -363,10 +471,11 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
         det = VERIFY_LABEL.get(d.get("detected_meter", ""), str(d.get("detected_meter") or "غير مكتشف"))
         fields.append({"name": "الصدر", "value": str(d.get("sadr") or "-")[:400], "inline": False})
         fields.append({"name": "العجز", "value": str(d.get("ajuz") or "-")[:400], "inline": False})
-        fields.append({"name": "النتيجة", "value": f"البحر المكتشف: {det}\nالروي: ({d.get('rawi') or '-'}) · الحركة: {d.get('rawi_haraka') or '-'}\nالمسافة: {d.get('min_edit_distance')} · الزمن: {d.get('elapsed_ms')} ms", "inline": False})
+        nahw_str = f" · النحو: {d.get('nahw_score')}%" if d.get("nahw_score") is not None else ""
+        fields.append({"name": "النتيجة", "value": f"البحر المكتشف: {det}\nالروي: ({d.get('rawi') or '-'}) · الحركة: {d.get('rawi_haraka') or '-'}{nahw_str}\nالمسافة: {d.get('min_edit_distance')} · الزمن: {d.get('elapsed_ms')} ms", "inline": False})
     elif ev == "visit":
-        title = "👀 زيارة جديدة للموقع (New Visit)"
-        color = 0x0EA5E9
+        title = "🌟 زيارة مميزة للموقع (VIP Visit)" if is_vip else "👀 زيارة جديدة للموقع (New Visit)"
+        color = 0xF59E0B if is_vip else 0x0EA5E9
         ref = _clean_inline(record.get("referer") or "مباشر (Direct)", 180)
         fields.append({"name": "تفاصيل الزيارة", "value": f"الرابط المحيل: `{ref}`", "inline": False})
     else:
@@ -374,10 +483,10 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
         color = 0x64748B
         fields.append({"name": "التفاصيل", "value": json.dumps(d, ensure_ascii=False)[:1000], "inline": False})
 
-    fields.append({"name": "المصدر والموقع", "value": f"{location}\nالموقع: `{_clean_inline(host, 80)}` · الجهاز: `{_clean_inline(device, 60)}`", "inline": False})
+    org_line = f"\nالشبكة: `{org}`" if org else ""
+    fields.append({"name": "المصدر والموقع", "value": f"{location}{org_line}\nالموقع: `{_clean_inline(host, 80)}` · الجهاز: `{_clean_inline(device, 60)}`", "inline": False})
 
-    return {
-        "allowed_mentions": {"parse": []},
+    payload: Dict[str, Any] = {
         "embeds": [
             {
                 "title": title,
@@ -386,8 +495,18 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
                 "footer": {"text": f"Session: {sid} · IP Hash: {record.get('ip_hash') or '-'}"},
                 "timestamp": record.get("ts_utc"),
             }
-        ]
+        ],
     }
+
+    mention_uid = _get_secret("SAALUK_DISCORD_MENTION_USER_ID")
+    if is_vip and mention_uid.isdigit():
+        payload["content"] = f"🚨 <@{mention_uid}> **{vip_reason}**"
+        payload["allowed_mentions"] = {"users": [mention_uid]}
+    else:
+        # Discord SUPPRESS_NOTIFICATIONS (4096) => completely silent delivery (no ping/sound)
+        payload["flags"] = 4096
+        payload["allowed_mentions"] = {"parse": []}
+    return payload
 
 
 def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
@@ -401,12 +520,52 @@ def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
         if len(_WEBHOOK_TIMESTAMPS) >= WEBHOOK_RATE_LIMIT:
             return
         _WEBHOOK_TIMESTAMPS.append(now)
-    if not _WEBHOOK_SEM.acquire(blocking=False):
-        return
 
     def _post() -> None:
+        ev = record.get("event", "")
+        sid = str(record.get("sid") or "")
+        ip_hash = str(record.get("ip_hash") or "")
+        d = record.get("data") or {}
+        geo = _lookup_geo(raw_ip, ip_hash, record.get("country", ""))
+        cc = (geo.get("country_code") or record.get("country") or "").upper()
+        is_shubra_or_eg = (cc == "EG") and (_is_shubra_city(geo) or not geo.get("city"))
+
+        # Optional explicit ignore list via env/secrets
+        raw_ignored = _get_secret("SAALUK_IGNORE_IP_HASHES")
+        if ip_hash and raw_ignored:
+            if ip_hash in {h.strip() for h in raw_ignored.split(",") if h.strip()}:
+                return
+
+        # Keep-alive probe detection (every ~30m from Shubra El Kheima, EG, running default Antara verify)
+        match_keys = tuple(k for k in (f"sid:{sid}" if sid else "", f"ip:{ip_hash}" if ip_hash else "") if k)
+        if ev == "verify" and _is_keepalive_verify_data(d) and not record.get("referer") and is_shubra_or_eg:
+            _mark_keepalive_keys(match_keys, suppressed=True)
+            return
+        if ev in ("chat", "base", "poetry") or (ev == "verify" and not _is_keepalive_verify_data(d)):
+            _mark_keepalive_keys(match_keys, suppressed=False)
+        elif ev == "visit" and is_shubra_or_eg and not record.get("referer") and record.get("device") == "Windows · Chrome":
+            # Hold back suspected keep-alive visit for up to 60s; cancel if default Antara verify arrives!
+            wait_ev = threading.Event()
+            with _KEEPALIVE_LOCK:
+                if any(k in _KEEPALIVE_SUPPRESSED_SIDS for k in match_keys):
+                    return
+                if not any(k in _KEEPALIVE_REAL_SIDS for k in match_keys):
+                    for k in match_keys:
+                        _KEEPALIVE_EVENTS[k] = wait_ev
+                else:
+                    wait_ev = None
+            if wait_ev is not None:
+                wait_ev.wait(timeout=_KEEPALIVE_HOLDBACK_S)
+                with _KEEPALIVE_LOCK:
+                    for k in match_keys:
+                        if _KEEPALIVE_EVENTS.get(k) is wait_ev:
+                            _KEEPALIVE_EVENTS.pop(k, None)
+                    if any(k in _KEEPALIVE_SUPPRESSED_SIDS for k in match_keys):
+                        return
+
+        if not _WEBHOOK_SEM.acquire(timeout=5.0):
+            return
         try:
-            geo = _lookup_geo(raw_ip, record.get("ip_hash", ""), record.get("country", ""))
             parsed_host = (urlparse(url).hostname or "").lower()
             if parsed_host in ("discord.com", "discordapp.com") and "/api/webhooks/" in url:
                 payload = _build_discord_embed(record, geo)
@@ -415,7 +574,7 @@ def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                headers={"Content-Type": "application/json", "User-Agent": "saaluk-demo-logger/1.3"},
+                headers={"Content-Type": "application/json", "User-Agent": "saaluk-demo-logger/1.4"},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5):
@@ -429,8 +588,14 @@ def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
 
 
 def log_usage(event: str, **data: Any) -> None:
-    """Thread-safe, zero-crash JSONL event logger with rotation (+ optional async Discord webhook)."""
+    """Thread-safe, zero-crash JSONL event logger with rotation (+ per-channel async Discord webhooks)."""
     try:
+        # Allow explicit ?keepalive=1 opt-out for automated health monitors
+        try:
+            if str(st.query_params.get("keepalive", "")).strip().lower() in ("1", "true", "yes"):
+                return
+        except Exception:
+            pass
         now_utc = _dt.datetime.now(_dt.timezone.utc)
         meta, raw_ip = _client_meta()
         record: Dict[str, Any] = {
@@ -447,7 +612,7 @@ def log_usage(event: str, **data: Any) -> None:
             _rotate_log_if_needed()
             with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
                 f.write(line)
-        webhook = _get_secret("SAALUK_LOG_WEBHOOK")
+        webhook = _webhook_for_event(event)
         if webhook:
             # Skip noisy automated bots/probes on bare page visits; log all real browser visits & all interactions
             is_real_visit = bool(meta.get("host")) and bool(meta.get("ua")) and meta.get("device") not in ("Bot / CLI", "Unknown")
