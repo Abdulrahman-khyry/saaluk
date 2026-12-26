@@ -499,12 +499,16 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
     }
 
     mention_uid = _get_secret("SAALUK_DISCORD_MENTION_USER_ID")
-    if is_vip and mention_uid.isdigit():
-        payload["content"] = f"🚨 <@{mention_uid}> **{vip_reason}**"
-        payload["allowed_mentions"] = {"users": [mention_uid]}
+    if ev == "visit":
+        if is_vip and mention_uid.isdigit():
+            payload["content"] = f"🚨 <@{mention_uid}> **{vip_reason}**"
+            payload["allowed_mentions"] = {"users": [mention_uid]}
+        else:
+            # Non-VIP visits => completely silent delivery (Discord SUPPRESS_NOTIFICATIONS = 4096)
+            payload["flags"] = 4096
+            payload["allowed_mentions"] = {"parse": []}
     else:
-        # Discord SUPPRESS_NOTIFICATIONS (4096) => completely silent delivery (no ping/sound)
-        payload["flags"] = 4096
+        # Actual usage (chat / base / poetry / verify) => normal Discord message (neither silent nor @mention)
         payload["allowed_mentions"] = {"parse": []}
     return payload
 
