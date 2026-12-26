@@ -352,19 +352,19 @@ def _get_session_id() -> str:
 
 
 def _webhook_for_event(event: str) -> str:
-    """Route each event type to its dedicated Discord channel webhook (with fallback to SAALUK_LOG_WEBHOOK)."""
-    mapping = {
-        "chat": "SAALUK_WEBHOOK_CHAT",
-        "base": "SAALUK_WEBHOOK_BASE",
-        "verify": "SAALUK_WEBHOOK_VERIFY",
-        "poetry": "SAALUK_WEBHOOK_VERIFY",
-        "visit": "SAALUK_WEBHOOK_VISITS",
-    }
-    key = mapping.get(event, "")
-    if key:
-        val = _get_secret(key)
-        if val:
-            return val
+    """Route each event type strictly to its dedicated Discord channel webhook.
+
+    `visit`, `chat`, and `base` NEVER fall back to SAALUK_LOG_WEBHOOK (#poetry-and-verify)
+    when dedicated routing is configured, preventing visit/chat spam in #poetry-and-verify.
+    """
+    if event == "visit":
+        return _get_secret("SAALUK_WEBHOOK_VISITS")
+    if event == "chat":
+        return _get_secret("SAALUK_WEBHOOK_CHAT") or _get_secret("SAALUK_LOG_WEBHOOK")
+    if event == "base":
+        return _get_secret("SAALUK_WEBHOOK_BASE") or _get_secret("SAALUK_LOG_WEBHOOK")
+    if event in ("verify", "poetry"):
+        return _get_secret("SAALUK_WEBHOOK_VERIFY") or _get_secret("SAALUK_LOG_WEBHOOK")
     return _get_secret("SAALUK_LOG_WEBHOOK")
 
 
@@ -405,11 +405,15 @@ def _is_shubra_city(geo: Dict[str, str]) -> bool:
     return any(tok in city_l for tok in _KEEPALIVE_CITIES)
 
 
+_DIAC_STRIP_RE = re.compile(r"[\u064B-\u0652\u0670\u0640]")
+_KEEPALIVE_SADR_SKEL = "ولقد ذكرتك والرماح نواهل"
+_KEEPALIVE_AJUZ_SKEL = "مني وبيض الهند تقطر من دمي"
+
+
 def _is_keepalive_verify_data(d: Dict[str, Any]) -> bool:
-    return (
-        str(d.get("sadr") or "").strip() == _KEEPALIVE_SADR
-        and str(d.get("ajuz") or "").strip() == _KEEPALIVE_AJUZ
-    )
+    s = _DIAC_STRIP_RE.sub("", str(d.get("sadr") or "")).strip()
+    a = _DIAC_STRIP_RE.sub("", str(d.get("ajuz") or "")).strip()
+    return s == _KEEPALIVE_SADR_SKEL and a == _KEEPALIVE_AJUZ_SKEL
 
 
 def _prune_keepalive_maps(now: float) -> None:
@@ -563,14 +567,16 @@ def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
             if ip_hash in {h.strip() for h in raw_ignored.split(",") if h.strip()}:
                 return
 
-        # Keep-alive probe detection runs BEFORE global webhook rate-limit so cancellation never drops
+        # Keep-alive probe detection runs BEFORE global webhook rate-limit so cancellation never drops.
+        # Works on BOTH demo.saaluk.me (Shubra El Kheima, EG) AND saaluk.streamlit.app (where GeoIP may be Unknown).
+        is_keepalive_origin = is_shubra_or_eg or (not cc)
         match_keys = tuple(k for k in (f"sid:{sid}" if sid else "", f"ip:{ip_hash}" if ip_hash else "") if k)
-        if ev == "verify" and _is_keepalive_verify_data(d) and not record.get("referer") and is_shubra_or_eg:
+        if ev == "verify" and _is_keepalive_verify_data(d):
             _mark_keepalive_keys(match_keys, suppressed=True)
             return
         if ev in ("chat", "base", "poetry") or (ev == "verify" and not _is_keepalive_verify_data(d)):
             _mark_keepalive_keys(match_keys, suppressed=False)
-        elif ev == "visit" and is_shubra_or_eg and not record.get("referer") and record.get("device") == "Windows · Chrome":
+        elif ev == "visit" and is_keepalive_origin and not record.get("referer") and record.get("device") == "Windows · Chrome":
             # Hold back suspected keep-alive visit for up to 60s; cancel if default Antara verify arrives!
             wait_ev = threading.Event()
             with _KEEPALIVE_LOCK:
