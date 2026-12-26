@@ -1,0 +1,325 @@
+"""End-to-end tests for the zero-dependency Sa'luk Al-Khalil v3 + Nahw/Sarf MCP Server.
+
+Tests BOTH:
+  1. Direct in-process protocol dispatch (all 6 tools, 2 prompts, 2 resources, security caps).
+  2. Real stdio subprocess execution of BOTH `python -m arabic_poetry.mcp_server` AND the
+     standalone zero-install plugin script `plugins/saaluk-arud/server/saaluk_arud_mcp.py`
+     using both newline-delimited JSON and Content-Length framed messages.
+  3. Exact byte-for-byte parity between `src/arabic_poetry/` and `plugins/saaluk-arud/server/`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = REPO_ROOT / "src"
+PLUGIN_DIR = REPO_ROOT / "plugins" / "saaluk-arud"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from arabic_poetry.mcp_server import SaalukArudMCPServer
+
+
+@pytest.fixture(scope="module")
+def srv() -> SaalukArudMCPServer:
+    return SaalukArudMCPServer()
+
+
+def _rpc(srv: SaalukArudMCPServer, method: str, params: dict | None = None, req_id: int = 1) -> dict:
+    resp = srv.dispatch({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}})
+    assert resp is not None
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# 1. Plugin Manifest & Mirror Parity
+# ---------------------------------------------------------------------------
+
+def test_plugin_manifest_and_standalone_parity() -> None:
+    manifest = json.loads((PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8"))
+    allowed_keys = {
+        "name", "displayName", "version", "description", "logo",
+        "suggestedPrompts", "author", "homepage", "repository", "disabled",
+    }
+    assert set(manifest.keys()).issubset(allowed_keys)
+    assert manifest["name"] == "saaluk-arud"
+    assert 1 <= len(manifest["suggestedPrompts"]) <= 3
+
+    assert (SRC_DIR / "arabic_poetry" / "verifier.py").read_text(encoding="utf-8") == (
+        PLUGIN_DIR / "server" / "verifier.py"
+    ).read_text(encoding="utf-8")
+    assert (SRC_DIR / "arabic_poetry" / "fluency.py").read_text(encoding="utf-8") == (
+        PLUGIN_DIR / "server" / "fluency.py"
+    ).read_text(encoding="utf-8")
+    assert (SRC_DIR / "arabic_poetry" / "mcp_server.py").read_text(encoding="utf-8") == (
+        PLUGIN_DIR / "server" / "saaluk_arud_mcp.py"
+    ).read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# 2. MCP Handshake, Capabilities, Tools, Prompts & Resources Discovery
+# ---------------------------------------------------------------------------
+
+def test_initialize_and_discovery(srv: SaalukArudMCPServer) -> None:
+    init = _rpc(srv, "initialize", {"protocolVersion": "2025-03-26", "clientInfo": {"name": "pytest"}})
+    assert init["result"]["protocolVersion"] == "2025-03-26"
+    assert init["result"]["serverInfo"]["name"] == "saaluk-arud-mcp"
+    assert "tools" in init["result"]["capabilities"]
+    assert "prompts" in init["result"]["capabilities"]
+    assert "resources" in init["result"]["capabilities"]
+
+    # Notification returns None
+    assert srv.dispatch({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    assert _rpc(srv, "ping")["result"] == {}
+
+    tools = _rpc(srv, "tools/list")["result"]["tools"]
+    tool_names = {t["name"] for t in tools}
+    assert tool_names == {
+        "verify_bayt",
+        "verify_poem",
+        "scan_hemistich",
+        "diagnose_and_guide_repair",
+        "audit_nahw_and_sarf",
+        "list_meters_and_rules",
+    }
+
+    prompts = _rpc(srv, "prompts/list")["result"]["prompts"]
+    assert {p["name"] for p in prompts} == {"compose_classical_poem", "repair_broken_verse"}
+
+    resources = _rpc(srv, "resources/list")["result"]["resources"]
+    assert {r["uri"] for r in resources} == {"arud://meters/all", "arud://rules/nahw-sarf"}
+
+
+# ---------------------------------------------------------------------------
+# 3. All 6 Tools Functional & Critical Prosody / Nahw / Sarf Verification
+# ---------------------------------------------------------------------------
+
+def test_verify_bayt_prosody_and_nahw_sarf(srv: SaalukArudMCPServer) -> None:
+    # Clean Antara verse -> accepted=True
+    r1 = _rpc(srv, "tools/call", {
+        "name": "verify_bayt",
+        "arguments": {
+            "sadr": "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ",
+            "ajuz": "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي",
+            "target_meter": "kamil",
+            "target_rawi": "م",
+            "mode": "strict",
+        },
+    })["result"]["structuredContent"]
+    assert r1["accepted"] is True
+    assert r1["prosody"]["valid"] is True
+    assert r1["prosody"]["detected_meter"] == "kamil"
+    assert r1["nahw_sarf"]["ok"] is True
+
+    # Prosodically valid but Nahw-broken (إِنَّ الْحَقُّ + فِي الْبَيْتُ) -> accepted=False
+    r2 = _rpc(srv, "tools/call", {
+        "name": "verify_bayt",
+        "arguments": {
+            "sadr": "إِنَّ الْحَقُّ يَعْلُو فَوْقَ كُلِّ مَكَانَةٍ",
+            "ajuz": "فِي الْبَيْتُ يَشْدُو الْمَجْدُ فِي كُلِّ مَوْطِنِ",
+            "check_nahw": True,
+        },
+    })["result"]["structuredContent"]
+    assert r2["accepted"] is False
+    assert r2["nahw_sarf"]["ok"] is False
+    assert len(r2["nahw_sarf"]["categories"]["nahw"]) >= 2
+
+    # Rare classical zihaf (Waqs in Kamil): accepted in classical, rejected in strict
+    r_cl = _rpc(srv, "tools/call", {
+        "name": "verify_bayt",
+        "arguments": {
+            "sadr": "مُفَاعِلُنْ مُتَفَاعِلُنْ مُتَفَاعِلُنْ",
+            "ajuz": "مُتَفَاعِلُنْ مُتَفَاعِلُنْ مُتَفَاعِلُنْ",
+            "target_meter": "kamil",
+            "mode": "classical",
+        },
+    })["result"]["structuredContent"]
+    assert r_cl["accepted"] is True
+
+    r_st = _rpc(srv, "tools/call", {
+        "name": "verify_bayt",
+        "arguments": {
+            "sadr": "مُفَاعِلُنْ مُتَفَاعِلُنْ مُتَفَاعِلُنْ",
+            "ajuz": "مُتَفَاعِلُنْ مُتَفَاعِلُنْ مُتَفَاعِلُنْ",
+            "target_meter": "kamil",
+            "mode": "strict",
+        },
+    })["result"]["structuredContent"]
+    assert r_st["accepted"] is False
+
+
+def test_verify_poem_9_gates(srv: SaalukArudMCPServer) -> None:
+    # Clean Imru al-Qays 2-bayt poem via poem_text -> 9/9 gates PASS
+    poem_txt = (
+        "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ  بِسِقْطِ اللِّوَى بَيْنَ الدَّخُولِ فَحَوْمَلِ\n"
+        "فَتُوضِحَ فَالْمِقْرَاةِ لَمْ يَعْفُ رَسْمُهَا  لِمَا نَسَجَتْهَا مِنْ جَنُوبٍ وَشَمْأَلِ"
+    )
+    res_ok = _rpc(srv, "tools/call", {
+        "name": "verify_poem",
+        "arguments": {"poem_text": poem_txt, "target_meter": "tawil", "target_rawi": "ل", "mode": "strict"},
+    })["result"]["structuredContent"]
+    assert res_ok["accepted"] is True
+    assert res_ok["gates_passed"] == 9 and res_ok["gates_total"] == 9
+    assert res_ok["failing_bayt_indices"] == []
+
+    # Mixed darb in Tawil (maqbud vs sahih) -> darb_unity fails
+    res_bad = _rpc(srv, "tools/call", {
+        "name": "verify_poem",
+        "arguments": {
+            "bayts": [
+                {"sadr": "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ", "ajuz": "بِسِقْطِ اللِّوَى يَغْدُو الْفَتَى يَتَوَقَّمَا"},
+                {"sadr": "فَتُوضِحَ فَالْمِقْرَاةِ لَمْ يَعْفُ رَسْمُهَا", "ajuz": "بِقَوْلٍ يُرِي الْأَعْدَاءَ عَدْلًا وَبِالْحُكْمَا"},
+            ],
+            "target_meter": "tawil",
+        },
+    })["result"]["structuredContent"]
+    assert res_bad["accepted"] is False
+    assert res_bad["gates"]["darb_unity"] is False
+
+
+def test_scan_hemistich_and_diagnose_repair(srv: SaalukArudMCPServer) -> None:
+    # Valid Tawil sadr
+    sc = _rpc(srv, "tools/call", {
+        "name": "scan_hemistich",
+        "arguments": {"text": "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ", "target_meter": "tawil", "role": "sadr"},
+    })["result"]["structuredContent"]
+    assert sc["valid"] is True
+    assert sc["matches"][0]["meter"] == "tawil"
+
+    # Broken Tawil ajuz (good sadr, broken ajuz with اللَّهِ) -> sadr keep, ajuz rewrite!
+    diag = _rpc(srv, "tools/call", {
+        "name": "diagnose_and_guide_repair",
+        "arguments": {
+            "sadr": "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+            "ajuz": "وَعِنْدَ اللَّهِ لَيْسَ الْمَشَاعِرُ بِالْفَخْمَا",
+            "target_meter": "tawil",
+            "target_rawi": "ل",
+        },
+    })["result"]["structuredContent"]
+    assert diag["ready"] is False
+    assert diag["sadr_analysis"]["valid_alone"] is True
+    assert diag["ajuz_analysis"]["valid_alone"] is False
+    assert diag["ajuz_action"] == "rewrite_ajuz"
+    assert len(diag["repair_instructions"]) >= 2
+
+
+def test_audit_nahw_sarf_and_list_meters_and_prompts_resources(srv: SaalukArudMCPServer) -> None:
+    # Sarf & Nahw catches
+    au = _rpc(srv, "tools/call", {
+        "name": "audit_nahw_and_sarf",
+        "arguments": {
+            "sadr": "وَلَنْ يَذْهَبُ الْسَّمَاءِ بِمَكَاسِسِ",
+            "ajuz": "وَسَكَنْتُ بَيْتٍهُ فِي الْبَيْتُ",
+        },
+    })["result"]["structuredContent"]
+    assert au["ok"] is False
+    assert au["categories"]["diacritics"]
+    assert au["categories"]["sarf"]
+    assert au["categories"]["nahw"]
+
+    # List all 16 meters & single meter rules
+    m_all = _rpc(srv, "tools/call", {"name": "list_meters_and_rules", "arguments": {}})["result"]["structuredContent"]
+    assert m_all["count"] == 16
+    m_mut = _rpc(srv, "tools/call", {"name": "list_meters_and_rules", "arguments": {"meter": "mutaqarib"}})["result"]["structuredContent"]
+    assert m_mut["arabic_name"] == "المتقارب"
+    assert m_mut["khalil_circle"] == "دائرة المتفق"
+
+    # Prompts & Resources
+    pr = _rpc(srv, "prompts/get", {
+        "name": "compose_classical_poem",
+        "arguments": {"topic": "الشجاعة", "meter": "kamil", "rawi": "م", "num_bayts": "4", "style": "عنترة بن شداد"},
+    })["result"]
+    assert "عنترة" in pr["messages"][0]["content"]["text"]
+
+    res1 = _rpc(srv, "resources/read", {"uri": "arud://meters/all"})["result"]
+    assert "tawil" in json.loads(res1["contents"][0]["text"])["meters"]
+    res2 = _rpc(srv, "resources/read", {"uri": "arud://rules/nahw-sarf"})["result"]
+    assert "sarf_morphology" in json.loads(res2["contents"][0]["text"])
+
+
+# ---------------------------------------------------------------------------
+# 4. Security & Protocol Error Handling
+# ---------------------------------------------------------------------------
+
+def test_protocol_errors_and_input_caps(srv: SaalukArudMCPServer) -> None:
+    assert _rpc(srv, "nonexistent/method")["error"]["code"] == -32601
+    assert _rpc(srv, "tools/call", {"name": "no_such_tool"})["error"]["code"] == -32602
+    # Oversized hemistich cleanly rejected via isError=True (no crash)
+    huge = _rpc(srv, "tools/call", {
+        "name": "verify_bayt",
+        "arguments": {"sadr": "ب" * 1000, "ajuz": "ت" * 10},
+    })["result"]
+    assert huge["isError"] is True
+
+
+# ---------------------------------------------------------------------------
+# 5. Live Stdio Subprocess E2E (Package Module + Standalone Plugin Script)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "cmd,use_framing",
+    [
+        ([sys.executable, "-m", "arabic_poetry.mcp_server"], False),
+        ([sys.executable, str(PLUGIN_DIR / "server" / "saaluk_arud_mcp.py")], True),
+    ],
+)
+def test_stdio_subprocess_e2e(cmd: list[str], use_framing: bool) -> None:
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": str(SRC_DIR)}
+    msgs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "verify_bayt",
+                "arguments": {
+                    "sadr": "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+                    "ajuz": "بِسِقْطِ اللِّوَى بَيْنَ الدَّخُولِ فَحَوْمَلِ",
+                    "target_meter": "tawil",
+                    "target_rawi": "ل",
+                },
+            },
+        },
+    ]
+    if use_framing:
+        raw_in = b""
+        for m in msgs:
+            b = json.dumps(m, ensure_ascii=False).encode("utf-8")
+            raw_in += f"Content-Length: {len(b)}\r\n\r\n".encode("ascii") + b
+    else:
+        raw_in = ("\n".join(json.dumps(m, ensure_ascii=False) for m in msgs) + "\n").encode("utf-8")
+
+    proc = subprocess.run(cmd, input=raw_in, capture_output=True, timeout=15, env=env, check=True)
+    out = proc.stdout
+
+    responses = []
+    if use_framing:
+        pos = 0
+        while pos < len(out):
+            hdr_end = out.find(b"\r\n\r\n", pos)
+            assert hdr_end != -1
+            hdr = out[pos:hdr_end].decode("ascii")
+            clen = int(hdr.split(":", 1)[1].strip())
+            body = out[hdr_end + 4 : hdr_end + 4 + clen]
+            responses.append(json.loads(body.decode("utf-8")))
+            pos = hdr_end + 4 + clen
+    else:
+        for line in out.decode("utf-8").splitlines():
+            if line.strip():
+                responses.append(json.loads(line))
+
+    assert len(responses) == 2
+    assert responses[0]["id"] == 1 and responses[0]["result"]["serverInfo"]["name"] == "saaluk-arud-mcp"
+    sc = responses[1]["result"]["structuredContent"]
+    assert sc["accepted"] is True
+    assert sc["prosody"]["detected_meter"] == "tawil"
+    assert sc["nahw_sarf"]["ok"] is True

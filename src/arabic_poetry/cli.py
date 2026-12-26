@@ -301,6 +301,12 @@ def cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from .mcp_server import run_stdio_server
+
+    return run_stdio_server()
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="python -m arabic_poetry",
@@ -346,6 +352,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_info = sub.add_parser("info", help="Show supported meters, rawis and lexicon status")
     p_info.set_defaults(func=cmd_info)
+
+    p_mcp = sub.add_parser("mcp", help="Run the zero-dependency Al-Khalil v3 + Nahw/Sarf MCP server over stdio")
+    p_mcp.set_defaults(func=cmd_mcp)
 
     return ap
 

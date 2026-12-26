@@ -90,6 +90,24 @@ Requirements: Python ≥ 3.10, `torch>=2.1`, `transformers>=4.44`, `tokenizers>=
 
 ## Quickstart (CLI)
 
+### 0) Use as an MCP Server / AI Plugin (Claude, Cursor, Antigravity, Gemini CLI, VS Code — no model, no torch)
+
+Give any LLM deterministic mastery over all 16 Khalil meters, Qafiya anatomy, and Classical Arabic Nahw/Sarf/diacritics verification via the zero-dependency stdio MCP server (`src/arabic_poetry/mcp_server.py`) and ready-to-install plugin bundle (`plugins/saaluk-arud/`):
+
+```json
+{
+  "mcpServers": {
+    "saaluk-arud-mcp": {
+      "command": "python",
+      "args": ["-m", "arabic_poetry.mcp_server"],
+      "env": { "PYTHONUTF8": "1" }
+    }
+  }
+}
+```
+
+It exposes 6 tools (`verify_bayt`, `verify_poem`, `scan_hemistich`, `diagnose_and_guide_repair`, `audit_nahw_and_sarf`, `list_meters_and_rules`), 2 guided prompts (`compose_classical_poem`, `repair_broken_verse`), and 2 reference resources (`arud://meters/all`, `arud://rules/nahw-sarf`). See [`plugins/saaluk-arud/README.md`](plugins/saaluk-arud/README.md) for zero-install standalone usage and client configs.
+
 ### 1) Prosody verification (no model, no GPU)
 
 ```bash

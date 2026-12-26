@@ -95,6 +95,24 @@ hf download alucardx2010/saaluk --include "poetry/*" --local-dir models/saaluk
 
 ## البدء السريع (CLI)
 
+### 0) استخدامه كـ MCP Server وPlugin لأي نموذج AI (Claude / Cursor / Antigravity / Gemini CLI — بدون أوزان أو torch)
+
+يمكنك ربط **محرك الخليل v3 + مدقق النحو والصرف والتشكيل** مباشرة بأي وكيل ذكاء اصطناعي عبر بروتوكول MCP القياسي (`src/arabic_poetry/mcp_server.py`) أو حزمة البلاجن الجاهزة (`plugins/saaluk-arud/`) بدون أي اعتماديات خارجية:
+
+```json
+{
+  "mcpServers": {
+    "saaluk-arud-mcp": {
+      "command": "python",
+      "args": ["-m", "arabic_poetry.mcp_server"],
+      "env": { "PYTHONUTF8": "1" }
+    }
+  }
+}
+```
+
+يوفّر 6 أدوات (`verify_bayt`, `verify_poem`, `scan_hemistich`, `diagnose_and_guide_repair`, `audit_nahw_and_sarf`, `list_meters_and_rules`) وبرومبتين لتأليف وإصلاح الشعر ومرجعين للبحور وقواعد النحو والصرف. راجع [`plugins/saaluk-arud/README.md`](plugins/saaluk-arud/README.md).
+
 ### 1) التحقق العروضي (بدون نموذج أو GPU)
 
 ```bash

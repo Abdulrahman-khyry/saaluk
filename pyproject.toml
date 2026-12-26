@@ -39,6 +39,7 @@ dev = [
 
 [project.scripts]
 arabic-poetry = "arabic_poetry.cli:main"
+saaluk-arud-mcp = "arabic_poetry.mcp_server:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

@@ -1,0 +1,20 @@
+{
+  "name": "saaluk-arud",
+  "displayName": "Sa'luk Al-Khalil Arud & Nahw",
+  "version": "2.5.0",
+  "description": "Zero-dependency Al-Khalil v3 Arabic prosody (all 16 meters), Qafiya, Nahw, Sarf & diacritics MCP server and skill for composing and auditing 100% metrically verified classical Arabic poetry.",
+  "author": {
+    "name": "Sa'luk (alucardx2010)",
+    "url": "https://github.com/Abdulrahman-khyry/saaluk"
+  },
+  "homepage": "https://github.com/Abdulrahman-khyry/saaluk",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Abdulrahman-khyry/saaluk"
+  },
+  "suggestedPrompts": [
+    "اكتب قصيدة من 4 أبيات عن الشجاعة بأسلوب عنترة بن شداد على بحر الكامل وروي الميم وتأكد من صحتها عروضياً ونحوياً 100%",
+    "افحص هذا البيت عروضياً ونحوياً وصرفياً وقطّعه بالتفاعيل والزحافات والقافية",
+    "أصلِح الكسر العروضي والخطأ النحوي في هذا البيت مع الحفاظ على معناه الأصلي"
+  ]
+}

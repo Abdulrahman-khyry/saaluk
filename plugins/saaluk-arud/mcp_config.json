@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "saaluk-arud-mcp": {
+      "command": "python",
+      "args": ["-m", "arabic_poetry.mcp_server"],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}
