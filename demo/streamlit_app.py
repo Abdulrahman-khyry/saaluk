@@ -85,10 +85,14 @@ _KEEPALIVE_SADR = "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاح�
 _KEEPALIVE_AJUZ = "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي"
 _KEEPALIVE_CITIES = ("shubra", "shobra", "qalyub", "شبرا", "قليوب")
 _KEEPALIVE_HOLDBACK_S = 60.0
+_KEEPALIVE_MAX_ENTRIES = 512
+_VIP_MENTION_COOLDOWN_S = 900.0  # at most 1 @mention ping per visitor IP hash every 15 min
 _KEEPALIVE_LOCK = threading.Lock()
 _KEEPALIVE_SUPPRESSED_SIDS: Dict[str, float] = {}
 _KEEPALIVE_REAL_SIDS: Dict[str, float] = {}
 _KEEPALIVE_EVENTS: Dict[str, threading.Event] = {}
+_VIP_MENTION_LOCK = threading.Lock()
+_VIP_MENTION_LAST: Dict[str, float] = {}
 
 _DEFAULT_VIP_COUNTRIES = frozenset({"QA", "SA"})
 _VIP_ORG_KEYWORDS = (
@@ -414,6 +418,31 @@ def _prune_keepalive_maps(now: float) -> None:
         stale = [k for k, ts in store.items() if ts < cutoff]
         for k in stale:
             store.pop(k, None)
+        while len(store) > _KEEPALIVE_MAX_ENTRIES:
+            oldest = next(iter(store))
+            store.pop(oldest, None)
+    while len(_KEEPALIVE_EVENTS) > _KEEPALIVE_MAX_ENTRIES:
+        oldest = next(iter(_KEEPALIVE_EVENTS))
+        ev = _KEEPALIVE_EVENTS.pop(oldest, None)
+        if ev is not None:
+            ev.set()
+
+
+def _should_ping_vip(client_key: str) -> bool:
+    """Rate-limit @mention pings to at most once per 15 min per visitor key (prevents F5 ping spam)."""
+    now = time.monotonic()
+    key = client_key or "anon"
+    with _VIP_MENTION_LOCK:
+        cutoff = now - _VIP_MENTION_COOLDOWN_S
+        stale = [k for k, ts in _VIP_MENTION_LAST.items() if ts < cutoff]
+        for k in stale:
+            _VIP_MENTION_LAST.pop(k, None)
+        while len(_VIP_MENTION_LAST) > _KEEPALIVE_MAX_ENTRIES:
+            _VIP_MENTION_LAST.pop(next(iter(_VIP_MENTION_LAST)), None)
+        if key in _VIP_MENTION_LAST:
+            return False
+        _VIP_MENTION_LAST[key] = now
+        return True
 
 
 def _mark_keepalive_keys(keys: tuple[str, ...], suppressed: bool) -> None:
@@ -500,11 +529,13 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
 
     mention_uid = _get_secret("SAALUK_DISCORD_MENTION_USER_ID")
     if ev == "visit":
-        if is_vip and mention_uid.isdigit():
-            payload["content"] = f"🚨 <@{mention_uid}> **{vip_reason}**"
+        vip_key = str(record.get("ip_hash") or sid or "")
+        if is_vip and mention_uid.isdigit() and _should_ping_vip(vip_key):
+            safe_reason = _clean_inline(vip_reason, 120).replace("@", "").replace("*", "")
+            payload["content"] = f"🚨 <@{mention_uid}> **{safe_reason}**"
             payload["allowed_mentions"] = {"users": [mention_uid]}
         else:
-            # Non-VIP visits => completely silent delivery (Discord SUPPRESS_NOTIFICATIONS = 4096)
+            # Non-VIP visits (or repeat VIP reloads within cooldown) => silent delivery (flags=4096)
             payload["flags"] = 4096
             payload["allowed_mentions"] = {"parse": []}
     else:
@@ -516,14 +547,6 @@ def _build_discord_embed(record: Dict[str, Any], geo: Dict[str, str]) -> Dict[st
 def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
     if not _is_safe_webhook_url(url):
         return
-    now = time.monotonic()
-    with _WEBHOOK_RATE_LOCK:
-        cutoff = now - WEBHOOK_RATE_WINDOW_S
-        while _WEBHOOK_TIMESTAMPS and _WEBHOOK_TIMESTAMPS[0] <= cutoff:
-            _WEBHOOK_TIMESTAMPS.popleft()
-        if len(_WEBHOOK_TIMESTAMPS) >= WEBHOOK_RATE_LIMIT:
-            return
-        _WEBHOOK_TIMESTAMPS.append(now)
 
     def _post() -> None:
         ev = record.get("event", "")
@@ -540,7 +563,7 @@ def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
             if ip_hash in {h.strip() for h in raw_ignored.split(",") if h.strip()}:
                 return
 
-        # Keep-alive probe detection (every ~30m from Shubra El Kheima, EG, running default Antara verify)
+        # Keep-alive probe detection runs BEFORE global webhook rate-limit so cancellation never drops
         match_keys = tuple(k for k in (f"sid:{sid}" if sid else "", f"ip:{ip_hash}" if ip_hash else "") if k)
         if ev == "verify" and _is_keepalive_verify_data(d) and not record.get("referer") and is_shubra_or_eg:
             _mark_keepalive_keys(match_keys, suppressed=True)
@@ -551,6 +574,7 @@ def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
             # Hold back suspected keep-alive visit for up to 60s; cancel if default Antara verify arrives!
             wait_ev = threading.Event()
             with _KEEPALIVE_LOCK:
+                _prune_keepalive_maps(time.monotonic())
                 if any(k in _KEEPALIVE_SUPPRESSED_SIDS for k in match_keys):
                     return
                 if not any(k in _KEEPALIVE_REAL_SIDS for k in match_keys):
@@ -566,6 +590,15 @@ def _send_webhook_async(url: str, record: Dict[str, Any], raw_ip: str) -> None:
                             _KEEPALIVE_EVENTS.pop(k, None)
                     if any(k in _KEEPALIVE_SUPPRESSED_SIDS for k in match_keys):
                         return
+
+        now = time.monotonic()
+        with _WEBHOOK_RATE_LOCK:
+            cutoff = now - WEBHOOK_RATE_WINDOW_S
+            while _WEBHOOK_TIMESTAMPS and _WEBHOOK_TIMESTAMPS[0] <= cutoff:
+                _WEBHOOK_TIMESTAMPS.popleft()
+            if len(_WEBHOOK_TIMESTAMPS) >= WEBHOOK_RATE_LIMIT:
+                return
+            _WEBHOOK_TIMESTAMPS.append(now)
 
         if not _WEBHOOK_SEM.acquire(timeout=5.0):
             return

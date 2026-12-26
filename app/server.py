@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import re
 import socket
 import threading
 from http import HTTPStatus
@@ -93,6 +94,16 @@ class LocalChatServer(ThreadingHTTPServer):
 
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _MAX_BODY_BYTES = 2 * 1024 * 1024
+_PATH_REDACT_RE = re.compile(
+    r"(?:[A-Za-z]:\\(?:[^'\"<>\r\n:]*\\)?[^\s'\"<>\r\n]+|/(?:home|Users|mnt|mount|var|tmp|etc|opt|srv|root)/[^\s'\"<>\r\n]+)"
+)
+
+
+def _safe_err(exc: Any) -> str:
+    msg = str(exc)
+    if _is_public_mode():
+        msg = _PATH_REDACT_RE.sub("<path>", msg)
+    return msg[:300]
 
 
 class _PayloadTooLargeError(ValueError):
@@ -376,7 +387,7 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
                 self.srv.engine.cancel_generation()
             except Exception as exc:
                 try:
-                    err_payload = {"type": "error", "message": str(exc)}
+                    err_payload = {"type": "error", "message": _safe_err(exc)}
                     chunk = f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n".encode("utf-8")
                     self.wfile.write(chunk)
                     self.wfile.flush()

@@ -26,10 +26,15 @@ checkpoints/
 hf_model/
 outputs/
 
-# Local benchmark outputs / logs
+# Local benchmark outputs / logs / private demo scripts & secrets
 *.log
 benchmark*.json
 !eval/results/*.json
+demo/logs/
+demo/run_demo.ps1
+demo/stop_demo.ps1
+.streamlit/secrets.toml
+demo/.streamlit/secrets.toml
 
 # OS / editors
 .DS_Store
