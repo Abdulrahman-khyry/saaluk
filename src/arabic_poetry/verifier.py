@@ -1098,6 +1098,7 @@ class PoemVerifyResult:
     bayt_results: List[EvalVerifyResult] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     sinad_tasis_detected: bool = False
+    sinad_tawjih_detected: bool = False
     khalil_circle: Optional[str] = None
     qafiya_info: Dict[str, object] = field(default_factory=dict)
 
@@ -2235,6 +2236,17 @@ class EvalArudVerifier:
                     3: "المتكاوس (4 متحركات)",
                 }.get(lights, f"المتكاوس ({lights + 1} متحركات)")
 
+        # Detect حركة التوجيه (vowel immediately before quiescent rawi in muqayyada rhyme without ridf)
+        tawjih: Optional[str] = None
+        if haraka == "sukun" and ridf is None and rawi_idx >= 1:
+            _, pds = g[rawi_idx - 1]
+            if FATHA_CH in pds:
+                tawjih = "fatha"
+            elif DAMMA_CH in pds:
+                tawjih = "damma"
+            elif KASRA_CH in pds:
+                tawjih = "kasra"
+
         ridf_ar = {"alif": "ألف ردف", "waw_ya": "واو/ياء ردف", None: "لا يوجد"}.get(ridf, "لا يوجد")
         qafiya_type = "مقيدة (ساكنة)" if haraka == "sukun" else "مطلقة (متحركة)"
 
@@ -2249,6 +2261,7 @@ class EvalArudVerifier:
             "ridf_ar": ridf_ar,
             "tasis": tasis,
             "dakhil": dakhil,
+            "tawjih": tawjih,
         }
 
     def _diagnose_hemistich_break(
@@ -2672,6 +2685,7 @@ class EvalArudVerifier:
         strict_arud: bool = True,
         allow_internal_tasri: bool = False,
         allow_rare_zihafat: bool = True,
+        strict_tawjih: Optional[bool] = None,
     ) -> PoemVerifyResult:
         """Verify an entire multi-bayt poem under Khalil's poem-level constraints.
 
@@ -2714,6 +2728,8 @@ class EvalArudVerifier:
         poem_haraka = first_res.rawi_haraka
         poem_ridf = first_res.ridf
         poem_tasis = bool(first_res.qafiya_info.get("tasis"))
+        poem_tawjih = first_res.qafiya_info.get("tawjih") if poem_haraka == "sukun" else None
+        enforce_tawjih = (not allow_rare_zihafat) if strict_tawjih is None else bool(strict_tawjih)
         poem_ha_wasl = _ends_with_ha_wasl(bayts[0][1], poem_rawi)
 
         if not first_res.valid:
@@ -2732,6 +2748,7 @@ class EvalArudVerifier:
         iqwaa_detected = False
         sinad_ridf_detected = False
         sinad_tasis_detected = False
+        sinad_tawjih_detected = False
         itaa_detected = False
         ha_wasl_consistent = True
 
@@ -2777,6 +2794,14 @@ class EvalArudVerifier:
             if bool(res.qafiya_info.get("tasis")) != poem_tasis:
                 sinad_tasis_detected = True
                 errors.append(f"bayt_{idx}: sinad_tasis (تأسيس غير موحّد)")
+            if poem_haraka == "sukun" and poem_tawjih is not None:
+                cur_tawjih = res.qafiya_info.get("tawjih")
+                if cur_tawjih is not None and cur_tawjih != poem_tawjih:
+                    sinad_tawjih_detected = True
+                    if enforce_tawjih:
+                        errors.append(
+                            f"bayt_{idx}: sinad_tawjih (اختلاف حركة ما قبل الروي الساكن: {cur_tawjih} != {poem_tawjih})"
+                        )
             if _ends_with_ha_wasl(ajuz, poem_rawi) != poem_ha_wasl:
                 ha_wasl_consistent = False
                 errors.append(f"bayt_{idx}: ha_wasl mismatch")
@@ -2799,6 +2824,7 @@ class EvalArudVerifier:
             and not iqwaa_detected
             and not sinad_ridf_detected
             and not sinad_tasis_detected
+            and not (enforce_tawjih and sinad_tawjih_detected)
             and not itaa_detected
             and ha_wasl_consistent
         )
@@ -2825,6 +2851,7 @@ class EvalArudVerifier:
             bayt_results=bayt_results,
             errors=errors,
             sinad_tasis_detected=sinad_tasis_detected,
+            sinad_tawjih_detected=sinad_tawjih_detected,
             khalil_circle=KHALIL_CIRCLES.get(poem_meter or ""),
             qafiya_info=first_res.qafiya_info,
         )

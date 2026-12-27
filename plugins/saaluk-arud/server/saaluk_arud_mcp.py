@@ -384,6 +384,7 @@ class SaalukArudMCPServer:
             "no_iqwaa": not pr.iqwaa_detected,
             "no_sinad_ridf": not pr.sinad_ridf_detected,
             "no_sinad_tasis": not pr.sinad_tasis_detected,
+            "no_sinad_tawjih": (allow_rare or not pr.sinad_tawjih_detected),
             "no_itaa": not pr.itaa_detected,
             "ha_wasl_unity": pr.ha_wasl_consistent,
             "nahw_sarf_integrity": nahw_ok,
@@ -769,6 +770,7 @@ class SaalukArudMCPServer:
                 raise ValueError("Parameter 'required_ridf' must be 'alif', 'waw_ya', or ''/'none'.")
         req_tasis = args.get("required_tasis")
         has_req_tasis = isinstance(req_tasis, bool)
+        req_tawjih = _normalize_haraka(args.get("required_tawjih"))
         used_rhymes = {
             _norm_rhyme_word(str(w))
             for w in (args.get("used_rhyme_words") or [])
@@ -923,6 +925,12 @@ class SaalukArudMCPServer:
             if has_req_tasis and bayt_tasis != req_tasis:
                 reward -= 25
                 hard_penalties.append(f"سناد التأسيس (-25): تأسيس البيت ({bayt_tasis}) والمطلوب ({req_tasis})")
+            bayt_tawjih = r.qafiya_info.get("tawjih") if r.rawi_haraka == "sukun" else None
+            if req_tawjih is not None and r.rawi_haraka == "sukun" and bayt_tawjih is not None and bayt_tawjih != req_tawjih:
+                reward -= 30
+                hard_penalties.append(
+                    f"سناد التوجيه (-30): حركة ما قبل الروي الساكن ({bayt_tawjih}) والمطلوب ({req_tawjih})"
+                )
             ajuz_words_raw = ajuz.strip().split()
             rhyme_norm = _norm_rhyme_word(ajuz_words_raw[-1]) if ajuz_words_raw else ""
             if rhyme_norm and rhyme_norm in used_rhymes:
@@ -955,14 +963,14 @@ class SaalukArudMCPServer:
                     a_salim = sum(1 for t in r.ajuz_tafail if t == "مُتَفَاعِلُنْ")
                     tot_salim = s_salim + a_salim
                     if tot_salim <= 1:
-                        rhythm_penalty += 15
+                        rhythm_penalty += 25
                         soft_penalties.append(
-                            f"إيقاع (-15): إفراط في الإضمار بالكامل ({tot_salim} تفعيلة مُتَفَاعِلُنْ سالمة فقط — البيت يميل للرجز)"
+                            f"إيقاع (-25): إفراط في الإضمار بالكامل ({tot_salim} تفعيلة مُتَفَاعِلُنْ سالمة فقط — البيت يميل للرجز)"
                         )
                     elif s_salim == 0 or a_salim == 0:
-                        rhythm_penalty += 8
+                        rhythm_penalty += 15
                         soft_penalties.append(
-                            "إيقاع (-8): أحد الشطرين يخلو من مُتَفَاعِلُنْ السالمة (إيقاع رجز)"
+                            "إيقاع (-15): أحد الشطرين يخلو من مُتَفَاعِلُنْ السالمة (إيقاع رجز)"
                         )
                 elif target_meter == "wafir":
                     hashw_taf = r.sadr_tafail[:-1] + r.ajuz_tafail[:-1]
@@ -997,6 +1005,7 @@ class SaalukArudMCPServer:
                     "rawi_haraka": r.rawi_haraka,
                     "ridf": r.ridf,
                     "tasis": bayt_tasis,
+                    "tawjih": bayt_tawjih,
                     "rhyme_word": rhyme_norm,
                     "sadr_tafail": r.sadr_tafail,
                     "ajuz_tafail": r.ajuz_tafail,
@@ -1036,7 +1045,15 @@ class SaalukArudMCPServer:
             if target_count > 1:
                 clusters: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
                 for item in passed:
-                    key = (item.get("variant"), item["darb_class"], item["rawi"], item["rawi_haraka"], item["ridf"], item["tasis"])
+                    key = (
+                        item.get("variant"),
+                        item["darb_class"],
+                        item["rawi"],
+                        item["rawi_haraka"],
+                        item["ridf"],
+                        item["tasis"],
+                        item.get("tawjih"),
+                    )
                     clusters.setdefault(key, []).append(item)
 
                 best_selected: List[Dict[str, Any]] = []
@@ -1088,6 +1105,7 @@ class SaalukArudMCPServer:
                         "required_rawi_haraka": lead["rawi_haraka"],
                         "required_ridf": lead["ridf"] or "none",
                         "required_tasis": lead["tasis"],
+                        "required_tawjih": lead.get("tawjih"),
                         "used_rhyme_words": all_used,
                     },
                     "next_step": (
@@ -1112,6 +1130,7 @@ class SaalukArudMCPServer:
                     "required_rawi_haraka": winner["rawi_haraka"],
                     "required_ridf": winner["ridf"] or "none",
                     "required_tasis": winner["tasis"],
+                    "required_tawjih": winner.get("tawjih"),
                     "add_used_rhyme_word": winner["rhyme_word"],
                 },
                 "next_step": (

@@ -114,6 +114,24 @@ SINGULAR_IN_NOUNS: FrozenSet[str] = frozenset({
     "السنين", "الذين", "اللذين", "اللتين", "العالمين", "الوالدين", "اليدين", "العينين",
 })
 
+# High-precision metric-cheating misspellings (never valid Arabic words in poetry)
+METRIC_CHEAT_TYPOS: Dict[str, str] = {
+    "المراة": "المرأة / المرآة",
+    "مراة": "مرأة / مرآة",
+    "والمراة": "والمرأة / والمرآة",
+    "فالمراة": "فالمرأة / فالمرآة",
+    "بالمراة": "بالمرأة / بالمرآة",
+    "كالمراة": "كالمرأة / كالمرآة",
+    "للمراة": "للمرأة / للمرآة",
+}
+
+# Adverbial TAN_F words that may precede a non-modifying nominative/quiescent participle
+ADVERB_TAN_F_EXEMPT: FrozenSet[str] = frozenset({
+    "يوما", "دوما", "معا", "جدا", "دائما", "طويلا", "قليلا", "كثيرا", "سواء",
+    "أبدا", "ابدا", "غدا", "ليلا", "نهارا", "صباحا", "مساء", "دهرا", "حينا",
+    "سريعا", "بعيدا", "قريبا", "جهرا", "سرا", "حقا", "صدقا", "ظلما", "عمدا",
+})
+
 STOPWORDS: FrozenSet[str] = frozenset({
     "في", "من", "عن", "على", "إلى", "الى", "ما", "لا", "لم", "لن", "قد",
     "إن", "أن", "ان", "إذا", "اذا", "إذ", "اذ", "إلا", "الا", "أو", "او",
@@ -689,6 +707,50 @@ class ArabicFluencyAuditor:
             # 5b2. Non-verb noun standing as verb after conditional إِذَا at hemistich end (e.g. إِذَا وَغَى)
             if is_last and prev_skel in ("إذا", "اذا", "وإذا", "فإذا") and skel in NON_VERB_AFTER_IDHA:
                 hard.append(f"خطأ نحوي: استخدام الاسم ({raw_w}) كفعل بعد أداة الشرط ({prev_word})")
+
+            # 5b2b. Metric-cheating misspellings (e.g. الْمَرَاةُ instead of الْمَرْأَةُ / الْمِرْآةُ)
+            if skel in METRIC_CHEAT_TYPOS:
+                hard.append(f"خطأ إملائي/صرفي: تحريف ({raw_w}) — الصواب ({METRIC_CHEAT_TYPOS[skel]})")
+
+            # 5b2c. كَمْ مَنْ (fatha on مَنْ) instead of كَمْ مِنْ (kasra on مِنْ)
+            if prev_skel in ("كم", "وكم", "فكم") and skel == "من" and g and FATHA_CH in g[0][1]:
+                hard.append(f"خطأ نحوي: ({prev_word} {raw_w}) — الصواب (كَمْ مِنْ) بكسر الميم")
+
+            # 5b2d. Form IV past fakk-al-idgham with kasra (أَحْبِبْتُ / أَعْدِدْتُ instead of أَحْبَبْتُ / أَعْدَدْتُ)
+            f4_start = 1 if (len(g) >= 6 and g[0][0] in ("و", "ف")) else 0
+            if len(g) >= f4_start + 5:
+                a_c, a_d = g[f4_start]
+                c1, d1 = g[f4_start + 1]
+                c2, d2 = g[f4_start + 2]
+                c3, d3 = g[f4_start + 3]
+                c4, _ = g[f4_start + 4]
+                if (
+                    a_c == "أ" and FATHA_CH in a_d
+                    and SUKUN_CH in d1
+                    and c2 == c3
+                    and KASRA_CH in d2 and SHADDA_CH not in d2
+                    and SUKUN_CH in d3
+                    and c4 in ("ت", "ن")
+                ):
+                    hard.append(f"خطأ صرفي: كسر عين الفعل الرباعي الماضي عند فك الإدغام في ({raw_w}) — الصواب بالفتح")
+
+            # 5b2e. Accusative indefinite noun (ـًا) modified by hemistich-end quiescent indefinite participle (فَرْضًا مُحْتَتَمْ)
+            if (
+                is_last
+                and prev_g
+                and prev_skel not in ADVERB_TAN_F_EXEMPT
+                and not _is_definite_al_word(prev_g, 0)
+                and (
+                    TAN_F in prev_g[-1][1]
+                    or (len(prev_g) >= 2 and prev_g[-1][0] in ("ا", "ى") and not prev_g[-1][1] and TAN_F in prev_g[-2][1])
+                )
+                and len(g) >= 4
+                and not _is_definite_al_word(g, 0)
+                and g[0][0] == "م"
+                and DAMMA_CH in g[0][1]
+                and SUKUN_CH in g[-1][1]
+            ):
+                hard.append(f"خطأ نحوي: تسكين النعت المنصوب المنوّن وقفاً ({prev_word} {raw_w}) — الصواب الوقف بالألف")
 
             # 5b3. Definite sound masculine plural participle (الْخَائِنِينَ / الظَّالِمِينَ) followed by
             # singular definite genitive adjective (الْمُجْرِمِ) — number agreement violation

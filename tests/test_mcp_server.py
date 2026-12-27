@@ -167,9 +167,26 @@ def test_verify_poem_9_gates(srv: SaalukArudMCPServer) -> None:
         "arguments": {"poem_text": poem_txt, "target_meter": "tawil", "target_rawi": "ل", "mode": "strict"},
     })["result"]["structuredContent"]
     assert res_ok["accepted"] is True
-    assert res_ok["gates_passed"] == 10 and res_ok["gates_total"] == 10
+    assert res_ok["gates_passed"] == 11 and res_ok["gates_total"] == 11
     assert res_ok["gates"]["no_template_cloning"] is True
+    assert res_ok["gates"]["no_sinad_tawjih"] is True
     assert res_ok["failing_bayt_indices"] == []
+
+    # Sinad al-Tawjih (مُلْتَطِمْ [kasra] vs تُكْتَتَمْ [fatha] in muqayyada rhyme) MUST fail strict mode!
+    res_tawjih = _rpc(srv, "tools/call", {
+        "name": "verify_poem",
+        "arguments": {
+            "meter": "kamil",
+            "rawi": "م",
+            "mode": "strict",
+            "verses": [
+                "أَنَا فِي زَمَانِي وَحْدَتِي وَتَفَرُّدِي ** وَالْحُبُّ فِي قَلْبِي كَبَحْرٍ مُلْتَطِمْ",
+                "أَهْوَى وَقَلْبِي فِي الْمَحَبَّةِ مُعْلِنٌ ** وَعَلَى الْعُيُونِ مَشَاعِرِي لَا تُكْتَتَمْ",
+            ],
+        },
+    })["result"]["structuredContent"]
+    assert res_tawjih["accepted"] is False
+    assert res_tawjih["gates"]["no_sinad_tawjih"] is False
 
     # verify_poem accepts aliases (verses/meter/rawi) and rejects cloned templates on Gate #10
     res_clone = _rpc(srv, "tools/call", {
