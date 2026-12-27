@@ -101,6 +101,19 @@ MASCULINE_DEMONSTRATIVES: FrozenSet[str] = frozenset({
     "هذا", "ذلك", "وهذا", "فهذا", "وذلك", "فذلك",
 })
 
+# Nouns that are NEVER verbs and cannot stand alone as the verb after conditional إِذَا at hemistich end
+NON_VERB_AFTER_IDHA: FrozenSet[str] = frozenset({
+    "وغى", "حرب", "سيف", "رمح", "موت", "ليل", "فجر", "نور", "بحر", "دهر", "عزم", "مجد",
+})
+
+# Singular nouns ending in ـين that can take fatha (ـِينَ) in accusative — exempt from plural/singular mismatch check
+SINGULAR_IN_NOUNS: FrozenSet[str] = frozenset({
+    "اليمين", "اليقين", "الحنين", "الأنين", "الانين", "الكمين", "المتين", "المكين",
+    "الأمين", "الامين", "المبين", "الثمين", "الحزين", "الرزين", "المهين", "المعين",
+    "العرين", "الجبين", "الجنين", "الوتين", "الرهين", "الضنين", "الدفين", "القرين",
+    "السنين", "الذين", "اللذين", "اللتين", "العالمين", "الوالدين", "اليدين", "العينين",
+})
+
 STOPWORDS: FrozenSet[str] = frozenset({
     "في", "من", "عن", "على", "إلى", "الى", "ما", "لا", "لم", "لن", "قد",
     "إن", "أن", "ان", "إذا", "اذا", "إذ", "اذ", "إلا", "الا", "أو", "او",
@@ -166,6 +179,85 @@ class PoemFluencyResult:
     hard_errors: List[str] = field(default_factory=list)
     soft_warnings: List[str] = field(default_factory=list)
     bayt_results: List[FluencyResult] = field(default_factory=list)
+    template_cloning_errors: List[str] = field(default_factory=list)
+
+
+def _bare_words(text: str) -> List[str]:
+    clean = NON_AR_RE.sub(" ", text.replace(TATWEEL_CH, "").strip())
+    return [DIAC_STRIP_RE.sub("", w) for w in clean.split() if DIAC_STRIP_RE.sub("", w)]
+
+
+def detect_poem_template_cloning(bayts: Sequence[Tuple[str, str]]) -> List[str]:
+    """Detect LLM copy-paste template cloning across different bayts of a poem.
+
+    Catches:
+      1. Exact 3-word consecutive phrase (with >=1 content word) repeated across different bayts
+         (e.g. 'بل ألتقي في الحرب' or 'الصقيل إذا سطا').
+      2. Near-duplicate hemistichs (>=60% word overlap on 4+ word sadrs or ajuzs across bayts,
+         e.g. 'إني أنا السيف الصقيل إذا سطا' vs 'إني أنا النصل الصقيل إذا سطا').
+      3. Same 2-word hemistich opening cloned in 3 or more bayts (e.g. 'إني أنا' ×4, 'أحمي حمى' ×3).
+    """
+    if len(bayts) < 2:
+        return []
+    errors: List[str] = []
+    seen_msgs: set[str] = set()
+
+    s_tokens: List[List[str]] = [_bare_words(s) for s, _ in bayts]
+    a_tokens: List[List[str]] = [_bare_words(a) for _, a in bayts]
+
+    # 1. Cross-bayt exact 3-gram repetition (requiring >= 1 non-stopword content word)
+    trigram_bayts: Dict[Tuple[str, str, str], List[int]] = {}
+    for idx in range(len(bayts)):
+        b_grams: set[Tuple[str, str, str]] = set()
+        for toks in (s_tokens[idx], a_tokens[idx]):
+            for i in range(len(toks) - 2):
+                tg = (toks[i], toks[i + 1], toks[i + 2])
+                if any(w not in STOPWORDS and len(w) >= 3 for w in tg):
+                    b_grams.add(tg)
+        for tg in b_grams:
+            trigram_bayts.setdefault(tg, []).append(idx + 1)
+    for tg, b_idxs in trigram_bayts.items():
+        if len(b_idxs) >= 2:
+            msg = f"نسخ عبارة متكررة ({' '.join(tg)}) في الأبيات {b_idxs}"
+            if msg not in seen_msgs:
+                seen_msgs.add(msg)
+                errors.append(msg)
+
+    # 2. Hemistich near-clone (>=60% word overlap across different bayts on 4+ word hemistichs)
+    for label, tok_list in (("الصدر", s_tokens), ("العجز", a_tokens)):
+        for i in range(len(tok_list)):
+            ti = tok_list[i]
+            if len(ti) < 4:
+                continue
+            si = set(ti)
+            for j in range(i + 1, len(tok_list)):
+                tj = tok_list[j]
+                if len(tj) < 4:
+                    continue
+                sj = set(tj)
+                inter = len(si & sj)
+                denom = max(len(si), len(sj))
+                if denom > 0 and (inter / denom) >= 0.60:
+                    pct = int(round(100 * inter / denom))
+                    msg = f"نسخ قالب متشابه في {label} بين البيت {i + 1} والبيت {j + 1} (تشابه {pct}%)"
+                    if msg not in seen_msgs:
+                        seen_msgs.add(msg)
+                        errors.append(msg)
+
+    # 3. Same 2-word opening repeated in >= 3 bayts
+    for label, tok_list in (("مطلع الصدر", s_tokens), ("مطلع العجز", a_tokens)):
+        openings: Dict[Tuple[str, str], List[int]] = {}
+        for idx, toks in enumerate(tok_list, start=1):
+            if len(toks) >= 2:
+                openings.setdefault((toks[0], toks[1]), []).append(idx)
+        for op, b_idxs in openings.items():
+            if len(b_idxs) >= 3:
+                msg = f"تكرار قالب {label} ({' '.join(op)}) في {len(b_idxs)} أبيات: {b_idxs}"
+                if msg not in seen_msgs:
+                    seen_msgs.add(msg)
+                    errors.append(msg)
+
+    return errors
 
 
 def _segment_graphemes(word: str) -> List[Tuple[str, List[str]]]:
@@ -594,6 +686,30 @@ class ArabicFluencyAuditor:
                 if skel.endswith("ة") and len(skel) >= 5 and skel not in MASCULINE_TA_MARBUTA:
                     hard.append(f"عدم تطابق التذكير والتأنيث ({prev_word} {raw_w})")
 
+            # 5b2. Non-verb noun standing as verb after conditional إِذَا at hemistich end (e.g. إِذَا وَغَى)
+            if is_last and prev_skel in ("إذا", "اذا", "وإذا", "فإذا") and skel in NON_VERB_AFTER_IDHA:
+                hard.append(f"خطأ نحوي: استخدام الاسم ({raw_w}) كفعل بعد أداة الشرط ({prev_word})")
+
+            # 5b3. Definite sound masculine plural participle (الْخَائِنِينَ / الظَّالِمِينَ) followed by
+            # singular definite genitive adjective (الْمُجْرِمِ) — number agreement violation
+            if (
+                prev_g
+                and len(prev_g) >= 7
+                and _is_definite_al_word(prev_g, 0)
+                and prev_skel not in SINGULAR_IN_NOUNS
+                and prev_g[-1][0] == "ن"
+                and FATHA_CH in prev_g[-1][1]
+                and prev_g[-2][0] == "ي"
+                and not prev_g[-2][1]
+                and _is_definite_al_word(g, 0)
+                and skel not in DEFINITE_INVARIANT
+                and not _is_plural_or_dual_ending(skel, g)
+                and not skel.endswith("ة")
+                and KASRA_CH in g[-1][1]
+                and g[-1][0] not in ("ي", "ا", "ى", "و")
+            ):
+                hard.append(f"خطأ نحوي: عدم تطابق العدد بين الجمع ({prev_word}) والنعت المفرد ({raw_w})")
+
             # 5c. Impossible unassimilated kasra reduplication at word end (فك الإدغام المكسور)
             # Catches model-invented fake rhyme words like الْغَابِبِ / مَكَاسِسِ / جَاحِحِ / الْكِبْرِرْ
             # while exempting valid 4-letter jussive/imperative verbs (أَحْبِبْ / يَضْلِلْ / احْلِلْ).
@@ -742,6 +858,7 @@ class ArabicFluencyAuditor:
             for warn in r.soft_warnings:
                 all_soft.append(f"البيت {idx}: {warn}")
         avg_score = round(sum(r.score for r in results) / max(1, num)) if num else 100
+        cloning_errors = detect_poem_template_cloning(bayts)
         return PoemFluencyResult(
             ok=(len(all_hard) == 0),
             score=int(avg_score),
@@ -750,6 +867,7 @@ class ArabicFluencyAuditor:
             hard_errors=all_hard,
             soft_warnings=all_soft,
             bayt_results=results,
+            template_cloning_errors=cloning_errors,
         )
 
     def audit_poetic_strength(self, sadr: str, ajuz: str = "") -> Dict[str, object]:
@@ -805,4 +923,9 @@ class ArabicFluencyAuditor:
         }
 
 
-__all__ = ["ArabicFluencyAuditor", "FluencyResult", "PoemFluencyResult"]
+__all__ = [
+    "ArabicFluencyAuditor",
+    "FluencyResult",
+    "PoemFluencyResult",
+    "detect_poem_template_cloning",
+]

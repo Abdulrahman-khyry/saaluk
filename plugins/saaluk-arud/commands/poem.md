@@ -1,31 +1,29 @@
 ---
-description: Instant, eloquent, 100% Al-Khalil + Nahw/Sarf verified classical Arabic poetry (zero mental scansion, fast batch emit)
+description: Instant, eloquent, 100% Al-Khalil + Nahw/Sarf verified classical Arabic poetry (whole-poem batch harvesting, zero template cloning, zero slow loops)
 ---
 
 اكتب الشعر المطلوب فوراً بناءً على طلب المستخدم:
 $ARGUMENTS
 
 ### قاعدة السرعة القصوى (اقرأها ونفّذها حرفياً):
-- **استدعاء `evaluate_candidates` مجاني وفوري (5 مللي ثانية) — التفكير الطويل في رأسك هو العدو الوحيد!**
-- **ممنوع تفكر أكتر من جملتين قبل استدعاء الأداة، وممنوع تكتب `/0` أو `L/H` أو تحسب مقاطع في دماغك!** لا تبحث عن التوقيع ولا تستدعِ `list_meters_and_rules` — استدعِ `evaluate_candidates` فوراً بهذه الصيغة المباشرة:
-  ```json
-  {
-    "target_meter": "kamil",
-    "target_rawi": "م",
-    "mode": "strict",
-    "is_opening_bayt": true,
-    "candidates": [
-      {"sadr": "صدر مشكول 1", "ajuz": "عجز مشكول 1"},
-      {"sadr": "صدر مشكول 2", "ajuz": "عجز مشكول 2"},
-      {"sadr": "صدر مشكول 3", "ajuz": "عجز مشكول 3"},
-      {"sadr": "صدر مشكول 4", "ajuz": "عجز مشكول 4"}
-    ]
-  }
-  ```
-  *(تقبل الأداة أيضاً نصوص `"صدر ** عجز"` وأسماء البحور والحركات بالعربية مثل `"الكامل"` / `"ضمة"` / `"مقطوع"`، واسم الخادم في OpenCode هو `tools["saaluk-arud-mcp"].evaluate_candidates`.)*
+- **استدعاء `evaluate_candidates` مجاني وفوري (5 مللي ثانية) — التفكير الطويل أو التأليف بيتاً ببيت هو العدو الوحيد!**
+- **ممنوع تفكر أكتر من جملتين قبل استدعاء الأداة، وممنوع تحسب مقاطع `/0` أو `L/H` في تفكيرك الداخلي!**
+- **ممنوع تكرار القوالب بين الأبيات** (مثل تكرار `إِنِّي أَنَا...` أو `بَلْ أَلْتَقِي...` أو `أَحْمِي حِمَى...`) — الأداة ترفض تلقائياً أي نسخ قالب أو تكرار 3 كلمات متتالية بين الأبيات!
 
 ### خطوات التنفيذ السريعة:
-1. ارمِ فوراً بالسليقة **4–6 أبيات جزلة ومشكولة بالكامل** (تجنّب إنهاء الصدر بـ `الَّذِي` وتجنّب الحشو الآلي `في كل حين`/`مدى الدهر`، ونوّع بـ `مُتَفَاعِلُنْ` السالمة في الكامل) في استدعاء واحد لـ `evaluate_candidates`.
-2. بمجرد ظهور `status == "ACCEPTED"` اعتمده فوراً! (لبيت واحد: اعرضه مباشرة. لقصيدة من عدة أبيات: مرّر `locked_invariants_for_next_bayt` للبيت التالي، ثم استدعِ `verify_poem` مرة واحدة في النهاية).
-3. لو ظهر `RETRY_BATCH` ووجدت صدراً سليماً في `best_valid_sadrs`، ثبّته في `locked_sadr` وارمِ **4–6 أعجاز سريعة** فوراً بدون إطالة تفكير.
-4. اعرض النتيجة نظيفة: الأبيات المشكولة + سطر التوثيق المختصر فقط.
+1. **لبيت واحد:** أرسل فوراً **4–6 أبيات جزلة ومشكولة بالكامل** في استدعاء واحد إلى `tools["saaluk-arud-mcp"].evaluate_candidates({target_meter, target_rawi, mode: "strict", is_opening_bayt: true, candidates: [...]})`.
+2. **لقصيدة كاملة من `N` أبيات (مثل 4 أو 10 أبيات) — ممنوع التأليف بيتاً ببيت!**
+   - اكتب **دفعة واحدة كبيرة ومتنوعة من `min(24, N + 8)` بيتاً مختلف الصور والتراكيب والقوافي** في رسالة واحدة، وأرسلها كلها دفعة واحدة في استدعاء **واحد** مع **`target_count: N`**:
+     ```json
+     {
+       "target_meter": "kamil",
+       "target_rawi": "م",
+       "target_count": 10,
+       "mode": "strict",
+       "is_opening_bayt": false,
+       "candidates": ["صدر 1 ** عجز 1", "صدر 2 ** عجز 2", "..."]
+     }
+     ```
+   - الأداة ستحصد فوراً كل الأبيات السليمة المتوافقة عروضياً ونحوياً وبلا إيطاء وبلا نسخ قوالب في `selected_poem`!
+   - إذا أرجعت `status == "PARTIAL_POEM"` وبقي `remaining_needed` بيتاً، أرسل فوراً دفعة واحدة سريعة من `remaining_needed * 2 + 2` أبيات جديدة مع تمرير `previous_bayts: selected_poem` و`locked_invariants_for_next_bayt` و`target_count: remaining_needed`.
+3. **التوثيق النهائي (للقصيدة من بيتين فأكثر):** استدعِ `verify_poem({bayts: [...], target_meter, target_rawi, mode: "strict", check_nahw: true})` مرة واحدة لتأكيد **10/10 بوابات** (بما فيها منع نسخ القوالب)، ثم اعرض القصيدة المشكولة + سطر التوثيق المختصر فقط.

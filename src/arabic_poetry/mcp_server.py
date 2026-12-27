@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 # Support both package import (`arabic_poetry.mcp_server`) and standalone plugin folder execution.
 try:
-    from .fluency import ArabicFluencyAuditor, FluencyResult, PoemFluencyResult
+    from .fluency import ArabicFluencyAuditor, FluencyResult, PoemFluencyResult, detect_poem_template_cloning
     from .verifier import (
         ArudVerifier,
         EVAL_METER_RANKING,
@@ -45,7 +45,7 @@ except ImportError:
     _HERE = str(Path(__file__).resolve().parent)
     if _HERE not in sys.path:
         sys.path.insert(0, _HERE)
-    from fluency import ArabicFluencyAuditor, FluencyResult, PoemFluencyResult  # type: ignore[no-redef]
+    from fluency import ArabicFluencyAuditor, FluencyResult, PoemFluencyResult, detect_poem_template_cloning  # type: ignore[no-redef]
     from verifier import (  # type: ignore[no-redef]
         ArudVerifier,
         EVAL_METER_RANKING,
@@ -197,7 +197,7 @@ def _parse_mode_rare(val: Any, default_rare: bool = True) -> bool:
 
 
 def _parse_bayts_input(args: Dict[str, Any]) -> List[Tuple[str, str]]:
-    bayts_raw = args.get("bayts")
+    bayts_raw = args.get("bayts") if args.get("bayts") is not None else args.get("verses")
     poem_text = args.get("poem_text")
     parsed: List[Tuple[str, str]] = []
 
@@ -215,8 +215,16 @@ def _parse_bayts_input(args: Dict[str, Any]) -> List[Tuple[str, str]]:
                 s = _clean_hemistich(item[0], f"bayts[{idx}][0]")
                 a = _clean_hemistich(item[1], f"bayts[{idx}][1]")
                 parsed.append((s, a))
+            elif isinstance(item, str):
+                sp = _try_split_bayt_string(item)
+                if sp is None:
+                    raise ValueError(f"bayts[{idx}] string must separate sadr and ajuz with '**', '|', '//', or two spaces.")
+                parsed.append((
+                    _clean_hemistich(sp[0], f"bayts[{idx}].sadr"),
+                    _clean_hemistich(sp[1], f"bayts[{idx}].ajuz"),
+                ))
             else:
-                raise ValueError(f"bayts[{idx}] must be an object {{'sadr': ..., 'ajuz': ...}}.")
+                raise ValueError(f"bayts[{idx}] must be an object {{'sadr': ..., 'ajuz': ...}} or 'sadr ** ajuz'.")
         return parsed
 
     if isinstance(poem_text, str) and poem_text.strip():
@@ -343,11 +351,13 @@ class SaalukArudMCPServer:
 
     def tool_verify_poem(self, args: Dict[str, Any]) -> Dict[str, Any]:
         bayts = _parse_bayts_input(args)
-        target_meter = _clean_meter(args.get("target_meter"))
-        target_rawi = str(args.get("target_rawi")).strip() if args.get("target_rawi") else None
+        target_meter = _clean_meter(args.get("target_meter") or args.get("meter"))
+        rawi_val = args.get("target_rawi") or args.get("rawi")
+        target_rawi = str(rawi_val).strip() if rawi_val else None
         allow_rare = _parse_mode_rare(args.get("mode"), default_rare=True)
         allow_internal_tasri = bool(args.get("allow_internal_tasri", False))
         check_nahw = bool(args.get("check_nahw", True))
+        check_cloning = bool(args.get("check_template_cloning", True))
 
         pr = self.verifier.evaluate_poem(
             bayts,
@@ -359,7 +369,13 @@ class SaalukArudMCPServer:
         )
         pf = self.auditor.audit_poem(bayts) if check_nahw else None
         nahw_ok = True if pf is None else pf.ok
-        accepted = bool(pr.valid and nahw_ok)
+        cloning_errs = (
+            pf.template_cloning_errors
+            if pf is not None
+            else (detect_poem_template_cloning(bayts) if check_cloning else [])
+        )
+        no_cloning = (not check_cloning) or (len(cloning_errs) == 0)
+        accepted = bool(pr.valid and nahw_ok and no_cloning)
 
         gates = {
             "meter_unity": pr.meter_consistent,
@@ -371,6 +387,7 @@ class SaalukArudMCPServer:
             "no_itaa": not pr.itaa_detected,
             "ha_wasl_unity": pr.ha_wasl_consistent,
             "nahw_sarf_integrity": nahw_ok,
+            "no_template_cloning": no_cloning,
         }
 
         per_bayt = []
@@ -416,6 +433,7 @@ class SaalukArudMCPServer:
             "gates": gates,
             "failing_bayt_indices": failing_indices,
             "prosody_errors": pr.errors,
+            "template_cloning_errors": cloning_errs,
             "nahw_sarf": _poem_fluency_to_dict(pf) if pf is not None else None,
             "bayts": per_bayt,
         }
@@ -707,18 +725,33 @@ class SaalukArudMCPServer:
         poetry, and returning either the winning bayt or compact word-aligned repair guidance
         plus already-valid sadrs to lock (eliminating endless 1-by-1 LLM loops).
         """
-        target_meter = _clean_meter(args.get("target_meter"))
+        target_meter = _clean_meter(args.get("target_meter") or args.get("meter"))
         if not target_meter:
             raise ValueError("Parameter 'target_meter' is required.")
         raw_cands = args.get("candidates")
         if not isinstance(raw_cands, list) or not raw_cands:
-            raise ValueError("Parameter 'candidates' must be a non-empty list (recommended 6-8 drafts).")
-        if len(raw_cands) > 12:
-            raw_cands = raw_cands[:12]
+            raise ValueError("Parameter 'candidates' must be a non-empty list (4-6 for 1 bayt, or 12-24 for multi-bayt poem).")
+        if len(raw_cands) > 32:
+            raw_cands = raw_cands[:32]
 
-        target_rawi = str(args.get("target_rawi")).strip() if args.get("target_rawi") else None
+        target_count = max(1, min(32, int(args.get("target_count", 1))))
+        rawi_val = args.get("target_rawi") or args.get("rawi")
+        target_rawi = str(rawi_val).strip() if rawi_val else None
         locked_sadr = _clean_hemistich(args["locked_sadr"], "locked_sadr") if args.get("locked_sadr") else None
         is_opening = bool(args.get("is_opening_bayt", True))
+
+        # Optional previous_bayts from earlier rounds (for multi-bayt anti-cloning & anti-itaa)
+        prev_bayts: List[Tuple[str, str]] = []
+        raw_prev = args.get("previous_bayts")
+        if isinstance(raw_prev, list):
+            for pi, pitem in enumerate(raw_prev, start=1):
+                if isinstance(pitem, dict) and pitem.get("sadr") and pitem.get("ajuz"):
+                    prev_bayts.append((str(pitem["sadr"]).strip(), str(pitem["ajuz"]).strip()))
+                elif isinstance(pitem, str):
+                    sp = _try_split_bayt_string(pitem)
+                    if sp is not None:
+                        prev_bayts.append(sp)
+
         req_darb = _normalize_darb_class(args.get("required_darb_class"))
         req_haraka = _normalize_haraka(args.get("required_rawi_haraka") or args.get("target_rawi_haraka"))
         raw_req_ridf = args.get("required_ridf")
@@ -741,6 +774,10 @@ class SaalukArudMCPServer:
             for w in (args.get("used_rhyme_words") or [])
             if str(w).strip()
         }
+        for _, pa in prev_bayts:
+            pw = pa.strip().split()
+            if pw:
+                used_rhymes.add(_norm_rhyme_word(pw[-1]))
         allow_rare = _parse_mode_rare(args.get("mode"), default_rare=False)
         min_quality = int(args.get("min_quality", 70))
 
@@ -895,6 +932,16 @@ class SaalukArudMCPServer:
                 reward -= 35 * len(fr.hard_errors)
                 hard_penalties.extend(f"نحو/صرف/تشكيل (-35): {e}" for e in fr.hard_errors)
 
+            # Reject candidates that clone templates/phrases from previous_bayts
+            if prev_bayts:
+                clone_errs = detect_poem_template_cloning(prev_bayts + [(sadr, ajuz)])
+                # Only flag cloning involving the newly tested bayt (index == len(prev_bayts) + 1)
+                new_idx_str = str(len(prev_bayts) + 1)
+                new_clones = [ce for ce in clone_errs if new_idx_str in ce]
+                if new_clones:
+                    reward -= 40
+                    hard_penalties.extend(f"نسخ قالب من بيت سابق (-40): {ce}" for ce in new_clones)
+
             if poet["rakaka_penalty"] > 0:
                 reward -= int(poet["rakaka_penalty"])
                 soft_penalties.extend(f"ركاكة/حشو: {w}" for w in poet["warnings"])
@@ -943,6 +990,7 @@ class SaalukArudMCPServer:
                     "ajuz": ajuz,
                     "reward": reward,
                     "poetic_score": poet["poetic_score"],
+                    "variant": r.variant,
                     "darb_tafila": r.darb_tafila,
                     "darb_class": r.darb_class,
                     "rawi": r.rawi,
@@ -984,6 +1032,71 @@ class SaalukArudMCPServer:
         best_sadrs = sorted(valid_sadrs_seen.values(), key=lambda x: -x["poetic_score"])[:2]
 
         if passed:
+            # Multi-bayt Whole-Poem Batch Harvesting when target_count > 1!
+            if target_count > 1:
+                clusters: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
+                for item in passed:
+                    key = (item.get("variant"), item["darb_class"], item["rawi"], item["rawi_haraka"], item["ridf"], item["tasis"])
+                    clusters.setdefault(key, []).append(item)
+
+                best_selected: List[Dict[str, Any]] = []
+                best_cloned_dropped = 0
+                best_score_key = (-1, -1)
+
+                for _ckey, c_items in clusters.items():
+                    sel: List[Dict[str, Any]] = []
+                    sel_pairs: List[Tuple[str, str]] = list(prev_bayts)
+                    sel_rhymes: set[str] = set(used_rhymes)
+                    dropped = 0
+                    for cand in c_items:
+                        rw = cand["rhyme_word"]
+                        if rw and rw in sel_rhymes:
+                            dropped += 1
+                            continue
+                        trial_pairs = sel_pairs + [(cand["sadr"], cand["ajuz"])]
+                        if len(trial_pairs) >= 2 and detect_poem_template_cloning(trial_pairs):
+                            dropped += 1
+                            continue
+                        sel.append(cand)
+                        sel_pairs.append((cand["sadr"], cand["ajuz"]))
+                        if rw:
+                            sel_rhymes.add(rw)
+                        if len(sel) >= target_count:
+                            break
+                    sc_key = (len(sel), sum(x["reward"] for x in sel))
+                    if sc_key > best_score_key:
+                        best_score_key = sc_key
+                        best_selected = sel
+                        best_cloned_dropped = dropped
+
+                lead = best_selected[0]
+                remaining = max(0, target_count - len(best_selected))
+                all_used = sorted(used_rhymes | {x["rhyme_word"] for x in best_selected if x["rhyme_word"]})
+                return {
+                    "status": "ACCEPTED" if remaining == 0 else "PARTIAL_POEM",
+                    "meter": target_meter,
+                    "meter_ar": METER_LATTICE_GRAMMAR[target_meter][0],
+                    "evaluated": len(pairs),
+                    "passed_count": len(passed),
+                    "selected_count": len(best_selected),
+                    "target_count": target_count,
+                    "remaining_needed": remaining,
+                    "cloned_or_itaa_dropped": best_cloned_dropped,
+                    "selected_poem": best_selected,
+                    "locked_invariants_for_next_bayt": {
+                        "required_darb_class": lead["darb_class"],
+                        "required_rawi_haraka": lead["rawi_haraka"],
+                        "required_ridf": lead["ridf"] or "none",
+                        "required_tasis": lead["tasis"],
+                        "used_rhyme_words": all_used,
+                    },
+                    "next_step": (
+                        "اكتملت جميع الأبيات المطلوبة بتنوع كامل وبدون نسخ قوالب! استدعِ verify_poem مرة واحدة للتوثيق النهائي ثم اعرض القصيدة."
+                        if remaining == 0
+                        else f"تم حصد {len(best_selected)}/{target_count} أبيات سليمة ومتنوعة! أرسل فوراً دفعة واحدة من {min(16, remaining * 2 + 2)} أبيات جديدة مختلفة القوالب مع previous_bayts وlocked_invariants_for_next_bayt."
+                    ),
+                }
+
             winner = passed[0]
             weak_warn = winner["poetic_score"] < min_quality
             return {
@@ -1158,9 +1271,11 @@ class SaalukArudMCPServer:
                         "target_meter": {"type": "string", "description": "Required meter key (e.g. 'kamil', 'tawil', 'basit', 'wafir')."},
                         "candidates": {
                             "type": "array",
-                            "description": "Fast batch of 4-8 vocalized drafts: either [{sadr, ajuz}, ...] or [string, ...] (for sadr batch or ajuz batch with locked_sadr).",
+                            "description": "Fast batch of vocalized drafts (4-6 for 1 bayt; 12-24 for a multi-bayt poem with target_count=N): [{sadr, ajuz}, ...] or ['sadr ** ajuz', ...] or [ajuz, ...] with locked_sadr.",
                             "items": {},
                         },
+                        "target_count": {"type": "integer", "default": 1, "description": "Number of unique, non-cloned, Qafiya-compatible bayts to harvest in ONE call! Set to N (e.g. 4, 6, 10) for multi-bayt poems so you finish a 10-bayt poem in 1-2 calls instead of 10 sequential loops."},
+                        "previous_bayts": {"type": "array", "description": "Optional list of already-accepted bayts ({sadr, ajuz} or 'sadr ** ajuz') to enforce zero itaa and zero template cloning across rounds.", "items": {}},
                         "locked_sadr": {"type": "string", "description": "Optional already-valid sadr to pair against every candidate ajuz string/object in this batch."},
                         "role": {"type": "string", "enum": ["sadr", "ajuz"], "default": "sadr", "description": "Used only when candidates are plain strings without locked_sadr."},
                         "target_rawi": {"type": "string", "description": "Optional expected rawi consonant (e.g. 'م', 'ل', 'ب')."},

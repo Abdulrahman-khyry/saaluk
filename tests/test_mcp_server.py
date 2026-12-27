@@ -167,8 +167,25 @@ def test_verify_poem_9_gates(srv: SaalukArudMCPServer) -> None:
         "arguments": {"poem_text": poem_txt, "target_meter": "tawil", "target_rawi": "ل", "mode": "strict"},
     })["result"]["structuredContent"]
     assert res_ok["accepted"] is True
-    assert res_ok["gates_passed"] == 9 and res_ok["gates_total"] == 9
+    assert res_ok["gates_passed"] == 10 and res_ok["gates_total"] == 10
+    assert res_ok["gates"]["no_template_cloning"] is True
     assert res_ok["failing_bayt_indices"] == []
+
+    # verify_poem accepts aliases (verses/meter/rawi) and rejects cloned templates on Gate #10
+    res_clone = _rpc(srv, "tools/call", {
+        "name": "verify_poem",
+        "arguments": {
+            "meter": "kamil",
+            "rawi": "م",
+            "verses": [
+                "إِنِّي أَنَا السَّيْفُ الصَّقِيلُ إِذَا سَطَا ** بَلْ أَلْتَقِي فِي الْحَرْبِ غَيْرَ مُذَمَّمِ",
+                "إِنِّي أَنَا النَّصْلُ الصَّقِيلُ إِذَا سَطَا ** بَلْ أَلْتَقِي فِي الْحَرْبِ غَيْرَ مُسَلَّمِ",
+            ],
+        },
+    })["result"]["structuredContent"]
+    assert res_clone["accepted"] is False
+    assert res_clone["gates"]["no_template_cloning"] is False
+    assert len(res_clone["template_cloning_errors"]) >= 2
 
     # Mixed darb in Tawil (maqbud vs sahih) -> darb_unity fails
     res_bad = _rpc(srv, "tools/call", {
@@ -385,6 +402,27 @@ def test_evaluate_candidates_batch_tournament_and_anti_rakaka(srv: SaalukArudMCP
     assert "rare_zihaf_rejected_in_strict_mode" in rare_diag.notes
     assert any("زحاف نادر" in d for d in rare_diag.diagnosis)
     assert not any("خلل في العروض/الضرب" in d for d in rare_diag.diagnosis)
+
+    # 8. Whole-poem batch harvesting (target_count=2) automatically drops cloned templates & returns compatible poem
+    harvest = _rpc(srv, "tools/call", {
+        "name": "evaluate_candidates",
+        "arguments": {
+            "target_meter": "kamil",
+            "target_rawi": "م",
+            "target_count": 2,
+            "is_opening_bayt": False,
+            "candidates": [
+                "سَيْفِي يُشَقِّقُ هَامَ كُلِّ مُعَانِدٍ ** وَيُصَيِّرُ الْفُرْسَانَ رَهْنَ الْمَأْتَمِ",
+                "إِنِّي أَنَا السَّيْفُ الصَّقِيلُ إِذَا سَطَا ** بَلْ أَلْتَقِي فِي الْحَرْبِ غَيْرَ مُذَمَّمِ",
+                # Cloned template of candidate 2 -> MUST be dropped!
+                "إِنِّي أَنَا النَّصْلُ الصَّقِيلُ إِذَا سَطَا ** بَلْ أَلْتَقِي فِي الْحَرْبِ غَيْرَ مُسَلَّمِ",
+            ],
+        },
+    })["result"]["structuredContent"]
+    assert harvest["status"] == "ACCEPTED"
+    assert harvest["selected_count"] == 2
+    assert harvest["cloned_or_itaa_dropped"] >= 1
+    assert len(harvest["selected_poem"]) == 2
 
 
 def test_audit_nahw_sarf_and_list_meters_and_prompts_resources(srv: SaalukArudMCPServer) -> None:

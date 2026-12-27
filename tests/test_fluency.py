@@ -122,6 +122,8 @@ HARD_ERROR_CASES = [
     ("conjunction-prefixed prep + definite accusative (وَمِنَ الْمَجْدَ)", "نَهَلْنَا وَمِنَ الْمَجْدَ الْعَرِيقِ مَفَاخِرًا", "تُضِيءُ دُرُوبَ السَّائِرِينَ إِلَى الْعُلَا", "نصب المجرور"),
     ("corrupted tanwin damm on bare alif (نَوَاهْاٌ)", "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهْاٌ", "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي", "ألف عارية"),
     ("corrupted sukun before tanwin alif (مُحَرَّقْاً)", "وَقَلْبُ الْمُعَنَّى قَدْ غَدَا مُحَرَّقْاً", "وَلَمْ يَبْقَ مِنْهُ غَيْرُ ذِكْرَى تَجَدَّدُ", "ألف عارية"),
+    ("non-verb noun after conditional إِذَا (إِذَا وَغَى)", "إِنِّي أَنَا اللَّيْثُ الْهُمَامُ إِذَا وَغَى", "أَحْمِي حِمَى الْجَارِ الَّذِي لَمْ يُظْلَمِ", "أداة الشرط"),
+    ("plural participle + singular definite genitive adjective (الْخَائِنِينَ الْمُجْرِمِ)", "أَقْدِمْ إِلَى الْهَيْجَاءِ لَا تَخْشَ الرَّدَى", "وَتُبِيدُ جَمْعَ الْخَائِنِينَ الْمُجْرِمِ", "عدم تطابق العدد"),
 ]
 
 
@@ -185,6 +187,15 @@ def test_audit_poem_clean_and_broken(auditor: ArabicFluencyAuditor) -> None:
     assert pf_bad.valid_bayts == 2
     assert pf_bad.num_bayts == 3
     assert any(e.startswith("البيت 3:") for e in pf_bad.hard_errors)
+
+    # Cross-bayt template cloning detection (catches cloned sadrs/ajuzs/3-grams, zero FP on clean poem)
+    assert pf_ok.template_cloning_errors == []
+    cloned_poem = [
+        ("إِنِّي أَنَا السَّيْفُ الصَّقِيلُ إِذَا سَطَا", "بَلْ أَلْتَقِي فِي الْحَرْبِ غَيْرَ مُذَمَّمِ"),
+        ("إِنِّي أَنَا النَّصْلُ الصَّقِيلُ إِذَا سَطَا", "بَلْ أَلْتَقِي فِي الْحَرْبِ غَيْرَ مُسَلَّمِ"),
+    ]
+    pf_clone = auditor.audit_poem(cloned_poem)
+    assert len(pf_clone.template_cloning_errors) >= 2
 
 
 def test_fluency_zero_false_positives_across_classical_100(auditor: ArabicFluencyAuditor) -> None:
