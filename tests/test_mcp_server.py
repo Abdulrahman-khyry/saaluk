@@ -403,13 +403,13 @@ def test_evaluate_candidates_batch_tournament_and_anti_rakaka(srv: SaalukArudMCP
     assert any("زحاف نادر" in d for d in rare_diag.diagnosis)
     assert not any("خلل في العروض/الضرب" in d for d in rare_diag.diagnosis)
 
-    # 8. Whole-poem batch harvesting (target_count=2) automatically drops cloned templates & returns compatible poem
+    # 8. Whole-poem batch harvesting (target_count=3) automatically drops cloned candidate 3 -> PARTIAL_POEM (2/3)
     harvest = _rpc(srv, "tools/call", {
         "name": "evaluate_candidates",
         "arguments": {
             "target_meter": "kamil",
             "target_rawi": "م",
-            "target_count": 2,
+            "target_count": 3,
             "is_opening_bayt": False,
             "candidates": [
                 "سَيْفِي يُشَقِّقُ هَامَ كُلِّ مُعَانِدٍ ** وَيُصَيِّرُ الْفُرْسَانَ رَهْنَ الْمَأْتَمِ",
@@ -419,8 +419,9 @@ def test_evaluate_candidates_batch_tournament_and_anti_rakaka(srv: SaalukArudMCP
             ],
         },
     })["result"]["structuredContent"]
-    assert harvest["status"] == "ACCEPTED"
+    assert harvest["status"] == "PARTIAL_POEM"
     assert harvest["selected_count"] == 2
+    assert harvest["remaining_needed"] == 1
     assert harvest["cloned_or_itaa_dropped"] >= 1
     assert len(harvest["selected_poem"]) == 2
 
