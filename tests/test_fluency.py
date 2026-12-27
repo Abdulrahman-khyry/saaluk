@@ -203,6 +203,17 @@ def test_audit_poem_clean_and_broken(auditor: ArabicFluencyAuditor) -> None:
     pf_clone = auditor.audit_poem(cloned_poem)
     assert len(pf_clone.template_cloning_errors) >= 2
 
+    # Repeated 1-word ajuz opening spam (وَفِي in 4/6 bayts -> caught!)
+    spam_open = [
+        ("أَنَا ابْنُ قَوْمٍ كِرَامٍ لَا عُدُولَ لَهُمْ", "وَفِي الْقَبَائِلِ عِنْدَ الْفَخْرِ أَحْتَكِمُ"),
+        ("أَحْسَابُنَا فِي سَمَاءِ الْمَجْدِ قَدْ طَلَعَتْ", "وَفِي الْكِرَامِ عَلَى الْعَلْيَاءِ نَغْتَنِمُ"),
+        ("فِي أَهْلِيَ الْعِزُّ وَالْأَحْسَابُ قَدْ عَظُمَتْ", "وَفِي الْوَغَى بِسُيُوفِ الْهِنْدِ نَنْتَقِمُ"),
+        ("أَهْلِي كِرَامٌ وَقَدْ عَزَّتْ مَكَارِمُهُمْ", "وَفِي الْخُطُوبِ بِعَزْمٍ لَا نُنَهِزِمُ"),
+        ("أَمْوَالُنَا لِفَخَارٍ وَهْيَ نَامِيَةٌ", "نَبْذُلُهَا فِي سَبِيلِ الْمَجْدِ نَبْتَسِمُ"),
+    ]
+    pf_spam = auditor.audit_poem(spam_open)
+    assert any("تكرار مفرط" in e and "وفي" in e for e in pf_spam.template_cloning_errors)
+
 
 def test_fluency_zero_false_positives_across_classical_100(auditor: ArabicFluencyAuditor) -> None:
     """Stress-test Nahw & diacritic auditor across all 100 classical masterpieces."""

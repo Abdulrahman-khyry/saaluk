@@ -388,3 +388,14 @@ def test_samawat_lakinni_and_qafiya_phonology(verifier: ArudVerifier) -> None:
         target_rawi="ت",
     )
     assert pr_ta.valid and pr_ta.rawi_consistent and not pr_ta.sinad_ridf_detected
+
+    # Imperfect-verb person-prefix Itaa (أَحْتَكِمُ / نَحْتَكِمُ / وَيَحْتَكِمُ and نَنْتَقِمُ / أَنْتَقِمُ)
+    pr_itaa_verb = verifier.evaluate_poem(
+        [
+            ("أَنَا ابْنُ قَوْمٍ كِرَامٍ لَا عُدُولَ لَهُمْ", "وَفِي الْقَبَائِلِ عِنْدَ الْفَخْرِ أَحْتَكِمُ"),
+            ("أَحْسَابُنَا فِي سَمَاءِ الْمَجْدِ قَدْ طَلَعَتْ", "وَفِي الْكِرَامِ عَلَى الْعَلْيَاءِ نَحْتَكِمُ"),
+        ],
+        target_meter="basit",
+        target_rawi="م",
+    )
+    assert not pr_itaa_verb.valid and pr_itaa_verb.itaa_detected

@@ -316,6 +316,20 @@ def detect_poem_template_cloning(bayts: Sequence[Tuple[str, str]]) -> List[str]:
                     seen_msgs.add(msg)
                     errors.append(msg)
 
+    # 4. Same 1-word hemistich opening spammed in >= 4 bayts AND >= 45% of a 5+ bayt poem (e.g. وَفِي ×4/8)
+    if len(bayts) >= 5:
+        for label, tok_list in (("فاتحة الصدر", s_tokens), ("فاتحة العجز", a_tokens)):
+            firsts: Dict[str, List[int]] = {}
+            for idx, toks in enumerate(tok_list, start=1):
+                if toks:
+                    firsts.setdefault(toks[0], []).append(idx)
+            for fw, b_idxs in firsts.items():
+                if len(b_idxs) >= 4 and (len(b_idxs) / len(bayts)) >= 0.45:
+                    msg = f"تكرار مفرط لـ {label} ({fw}) في {len(b_idxs)}/{len(bayts)} أبيات: {b_idxs}"
+                    if msg not in seen_msgs:
+                        seen_msgs.add(msg)
+                        errors.append(msg)
+
     return errors
 
 

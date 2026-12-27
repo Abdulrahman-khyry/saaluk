@@ -1104,8 +1104,40 @@ class PoemVerifyResult:
 
 
 def _norm_rhyme_word(word: str) -> str:
-    """Strip diacritics, punctuation, and one common prefix for itaa detection."""
-    w = DIAC_STRIP_RE.sub("", word).strip(PUNCT_STRIP)
+    """Normalize a rhyme word for Itaa (إيطاء) detection.
+
+    Strips diacritics/punctuation and one common proclitic (وال/ال/و/ف/ب/ل/ك/س), and
+    normalizes imperfect verb person prefixes (أ/ي/ت/ن on present verbs like
+    أَحْتَكِمُ / نَحْتَكِمُ / وَيَحْتَكِمُ -> v:حتكم, أَنْتَقِمُ / نَنْتَقِمُ -> v:نتقم)
+    so swapping only the subject prefix cannot bypass Itaa detection.
+    """
+    raw = word.strip(PUNCT_STRIP)
+    canon = _canonicalize_word_diacritics(raw)
+    g = EvalArudVerifier._segment_word_graphemes(canon)
+    if g:
+        # Strip optional leading conjunction/future particle وَ / فَ / سَ (with fatha) before verb check
+        st = 1 if (len(g) >= 5 and g[0][0] in ("و", "ف", "س") and FATHA_CH in g[0][1]) else 0
+        sub = g[st:]
+        if len(sub) >= 4:
+            c0, d0 = sub[0]
+            last_c, last_ds = sub[-1]
+            has_tanwin = bool(last_ds & {TAN_F, TAN_D, TAN_K})
+            if (
+                c0 in ("أ", "ي", "ت", "ن")
+                and bool(d0 & {FATHA_CH, DAMMA_CH})
+                and not has_tanwin
+                and last_c != "ة"
+            ):
+                is_imperfect_pattern = (
+                    (SUKUN_CH in sub[1][1])  # Form I/IV/VII/VIII/X: أَحْتَكِمُ / نَنْتَقِمُ / يَكْتُبُ
+                    or (len(sub) >= 5 and SHADDA_CH in sub[2][1])  # Form II/V: أُقَدِّمُ / نَتَقَدَّمُ
+                    or (len(sub) >= 4 and sub[2][0] == "ا" and not sub[2][1])  # Form III/VI: أُسَاجِلُ / نُقَاتِلُ
+                )
+                if is_imperfect_pattern:
+                    stem = "".join(ch for ch, _ in sub[1:])
+                    return "v:" + stem
+
+    w = DIAC_STRIP_RE.sub("", raw)
     for pref in ("وال", "فال", "بال", "كال", "ال", "و", "ف", "ب", "ل", "ك"):
         if w.startswith(pref) and len(w) - len(pref) >= 2:
             return w[len(pref):]
