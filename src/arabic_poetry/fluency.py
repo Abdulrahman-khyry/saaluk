@@ -111,6 +111,35 @@ STOPWORDS: FrozenSet[str] = frozenset({
     "به", "بهم", "فيه", "فيهم", "منه", "منهم", "عنه", "عليه", "عليهم", "إليه",
 })
 
+# Robotic LLM padding clichés ("حشو آلي / ركاكة"): NEVER treated as hard Nahw errors
+# (so classical audits keep 0% false positives), but heavily punished in poetic quality
+# tournaments (`audit_poetic_strength` / `evaluate_candidates`) so vivid poetry beats filler.
+AI_CLICHE_FILLERS: Tuple[Tuple[str, str], ...] = (
+    ("في كل حين", "حشو آلي مستهلك (في كل حين)"),
+    ("بكل حين", "حشو آلي مستهلك (بكل حين)"),
+    ("في كل مكان", "حشو آلي مستهلك (في كل مكان)"),
+    ("بكل مكان", "حشو آلي مستهلك (بكل مكان)"),
+    ("في كل مشهد", "حشو آلي مستهلك (في كل مشهد)"),
+    ("في كل موطن", "حشو آلي مستهلك (في كل موطن)"),
+    ("في كل موقف", "حشو آلي مستهلك (في كل موقف)"),
+    ("على مر الزمان", "حشو آلي مستهلك (على مر الزمان)"),
+    ("على مر الدهور", "حشو آلي مستهلك (على مر الدهور)"),
+    ("مدى الدهر", "حشو آلي مستهلك (مدى الدهر)"),
+    ("مدى الايام", "حشو آلي مستهلك (مدى الأيام)"),
+    ("مدى الأيام", "حشو آلي مستهلك (مدى الأيام)"),
+    ("مدى الأزمان", "حشو آلي مستهلك (مدى الأزمان)"),
+    ("بغير تردد", "حشو نثري آلي (بغير تردد)"),
+    ("دون تردد", "حشو نثري آلي (دون تردد)"),
+    ("بدون توقف", "حشو نثري آلي (بدون توقف)"),
+    ("دون توقف", "حشو نثري آلي (دون توقف)"),
+    ("بكل شجاعة", "حشو نثري آلي (بكل شجاعة)"),
+    ("بكل قوة", "حشو نثري آلي (بكل قوة)"),
+    ("في هذا الزمان", "حشو نثري آلي (في هذا الزمان)"),
+    ("في هذه الدنيا", "حشو نثري آلي (في هذه الدنيا)"),
+    ("لا ينقضي", "قافية/حشو مكرر آلياً (لا ينقضي)"),
+    ("لا ينتهي", "قافية/حشو مكرر آلياً (لا ينتهي)"),
+)
+
 
 @dataclass
 class FluencyResult:
@@ -722,6 +751,58 @@ class ArabicFluencyAuditor:
             soft_warnings=all_soft,
             bayt_results=results,
         )
+
+    def audit_poetic_strength(self, sadr: str, ajuz: str = "") -> Dict[str, object]:
+        """Detect AI cliché padding / rakaka (ركاكة وحشو آلي) for candidate tournament ranking.
+
+        Does NOT alter `audit_bayt().ok` (keeps 0% false positives on classical heritage).
+        Returns `{poetic_score: 0..100, rakaka_penalty: int, cliche_hits: [...], warnings: [...]}`.
+        """
+        combined = f"{sadr} {ajuz}".strip()
+        bare = " ".join(DIAC_STRIP_RE.sub("", NON_AR_RE.sub(" ", combined.replace(TATWEEL_CH, ""))).split())
+        cliche_hits: List[str] = []
+        for phrase, label in AI_CLICHE_FILLERS:
+            if phrase in bare:
+                cliche_hits.append(label)
+
+        fr = self.audit_bayt(sadr, ajuz) if ajuz.strip() else None
+        warnings: List[str] = list(cliche_hits)
+        deduct = 20 * len(cliche_hits)
+
+        if fr is not None:
+            for sw in fr.soft_warnings:
+                if sw.startswith("نهاية صدر معلّقة"):
+                    deduct += 15
+                elif sw.startswith("تكرار"):
+                    deduct += 12
+                elif sw.startswith("حشو مرتفع"):
+                    deduct += 15
+                else:
+                    deduct += 8
+                warnings.append(sw)
+            if fr.stopword_ratio >= 0.45 and not any("حشو مرتفع" in w for w in warnings):
+                deduct += 8
+                warnings.append(f"نسبة كلمات وظيفية مرتفعة نسبياً ({int(fr.stopword_ratio * 100)}%)")
+            if fr.unique_content_ratio < 0.85:
+                deduct += 10
+        else:
+            words = [w for w in bare.split() if w]
+            n_tot = max(1, len(words))
+            sw_r = sum(1 for w in words if w in STOPWORDS) / n_tot
+            if sw_r >= 0.50:
+                deduct += 15
+                warnings.append(f"حشو مرتفع في الشطر ({int(sw_r * 100)}%)")
+            if words and words[-1] in HANGING_SADR_ENDS:
+                deduct += 15
+                warnings.append(f"نهاية صدر معلّقة ({words[-1]})")
+
+        poetic_score = max(0, min(100, 100 - deduct))
+        return {
+            "poetic_score": poetic_score,
+            "rakaka_penalty": deduct,
+            "cliche_hits": cliche_hits,
+            "warnings": warnings,
+        }
 
 
 __all__ = ["ArabicFluencyAuditor", "FluencyResult", "PoemFluencyResult"]

@@ -1464,6 +1464,323 @@ class EvalArudVerifier:
                 i += 1
         return "".join(weights)
 
+    def word_syllable_breakdown(self, text: str, lengthen_final: bool = True) -> List[Dict[str, str]]:
+        """Align each Arabic word in `text` with its exact Arud writing and L/H/S syllable weights.
+
+        Guarantees `"".join(item["weights"] for item in result) == primary_weights` (the first
+        reading of `syllabify_arabic_line(text, lengthen_final)`), accounting for hamzat-wasl
+        hiatus and cross-word syllable codas so an AI agent can see which exact word broke the meter.
+        """
+        clean = NON_AR_RE.sub(" ", text.replace(TATWEEL_CH, "").strip())
+        words = [w for w in clean.split() if w]
+        if not words:
+            return []
+
+        # Replicate primary phoneme stream while tagging each phoneme with its source word index
+        tagged_stream: List[Tuple[int, Tuple[str, ...]]] = []
+        for w_idx, raw_w in enumerate(words):
+            raw_skel = DIAC_STRIP_RE.sub("", raw_w)
+            w = _expand_phonetic_word(raw_w)
+            g = self._segment_word_graphemes(w)
+            if not g:
+                continue
+
+            wasl_here = (w_idx > 0) and self._starts_with_wasl(g)
+            if wasl_here and tagged_stream:
+                prev_wi, prev_frag = tagged_stream[-1]
+                if prev_frag == ("M",):
+                    tagged_stream.pop()
+                elif prev_frag == ("C", "V", "N_TAN"):
+                    tagged_stream[-1] = (prev_wi, ("C", "V", "C", "V"))
+                elif prev_frag == ("C", "V", "M") and len(words[prev_wi]) <= 8:
+                    # Mirrors primary-branch shortening before wasl for optional ishba'
+                    pass
+
+            if raw_skel == "أنا" and len(g) == 3 and g[2][0] == "ا" and not g[2][1]:
+                tagged_stream.append((w_idx, ("C", "V")))
+                tagged_stream.append((w_idx, ("C", "V")))
+                continue
+
+            n = len(g)
+            i = 0
+            while i < n:
+                ch, ds = g[i]
+                next_ch, next_ds = g[i + 1] if i + 1 < n else ("", set())
+                prev_ch, prev_ds = g[i - 1] if i > 0 else ("", set())
+
+                if i == 0 and self._starts_with_wasl(g):
+                    if w_idx == 0:
+                        tagged_stream.append((w_idx, ("C", "V")))
+                    if n >= 2 and next_ch == "ل":
+                        if i + 2 < n and SHADDA_CH in g[i + 2][1] and not next_ds:
+                            i += 2
+                            continue
+                        if SHADDA_CH in next_ds:
+                            tagged_stream.append((w_idx, ("C",)))
+                            tagged_stream.append((w_idx, ("C", "V")))
+                            if DAGGER_CH in next_ds:
+                                tagged_stream.append((w_idx, ("M",)))
+                            i += 2
+                            continue
+                        tagged_stream.append((w_idx, ("C",)))
+                        i += 2
+                        continue
+                    i += 1
+                    continue
+
+                if (
+                    ch in ("ا", "ٱ")
+                    and not ds
+                    and (
+                        (i == 1 and prev_ch in ("و", "ف", "ب", "ك", "ل", "أ"))
+                        or (i == 2 and g[0][0] in ("و", "ف", "أ") and prev_ch in ("ب", "ك", "ل"))
+                    )
+                    and bool(prev_ds & {FATHA_CH, DAMMA_CH, KASRA_CH})
+                ):
+                    if next_ch == "ل" and (
+                        SUKUN_CH in next_ds or (i + 2 < n and SHADDA_CH in g[i + 2][1])
+                    ):
+                        if i + 2 < n and SHADDA_CH in g[i + 2][1] and not next_ds:
+                            i += 2
+                            continue
+                        tagged_stream.append((w_idx, ("C",)))
+                        i += 2
+                        continue
+                    if next_ch == "ل" and SHADDA_CH in next_ds:
+                        tagged_stream.append((w_idx, ("C",)))
+                        tagged_stream.append((w_idx, ("C", "V")))
+                        if DAGGER_CH in next_ds:
+                            tagged_stream.append((w_idx, ("M",)))
+                        i += 2
+                        continue
+                    if SUKUN_CH in next_ds or SHADDA_CH in next_ds:
+                        i += 1
+                        continue
+
+                if ch == "آ":
+                    tagged_stream.append((w_idx, ("C", "V")))
+                    tagged_stream.append((w_idx, ("M",)))
+                    i += 1
+                    continue
+
+                if not ds:
+                    if ch in ("ا", "ى"):
+                        if TAN_F in prev_ds:
+                            i += 1
+                            continue
+                        if ch == "ا" and prev_ch == "و" and i == n - 1:
+                            if (not prev_ds and i >= 2 and DAMMA_CH in g[i - 2][1]) or (SUKUN_CH in prev_ds):
+                                i += 1
+                                continue
+                        tagged_stream.append((w_idx, ("M",)))
+                        i += 1
+                        continue
+                    if ch == "و":
+                        if DAMMA_CH in prev_ds:
+                            tagged_stream.append((w_idx, ("M",)))
+                        elif i == n - 1 and prev_ch == "ر":
+                            pass
+                        else:
+                            tagged_stream.append((w_idx, ("C",)))
+                        i += 1
+                        continue
+                    if ch == "ي":
+                        if KASRA_CH in prev_ds:
+                            tagged_stream.append((w_idx, ("M",)))
+                        else:
+                            tagged_stream.append((w_idx, ("C",)))
+                        i += 1
+                        continue
+                    if ch == "ل" and i + 1 < n and SHADDA_CH in next_ds:
+                        i += 1
+                        continue
+                    tagged_stream.append((w_idx, ("C",)))
+                    i += 1
+                    continue
+
+                if SHADDA_CH in ds:
+                    tagged_stream.append((w_idx, ("C",)))
+                    if ds & {TAN_F, TAN_D, TAN_K}:
+                        tagged_stream.append((w_idx, ("C", "V", "N_TAN")))
+                    elif ds & {DAGGER_CH, SILA_W_CH, SILA_Y_CH}:
+                        tagged_stream.append((w_idx, ("C", "V")))
+                        tagged_stream.append((w_idx, ("M",)))
+                    else:
+                        tagged_stream.append((w_idx, ("C", "V")))
+                    i += 1
+                    continue
+
+                if ds & {TAN_F, TAN_D, TAN_K}:
+                    tagged_stream.append((w_idx, ("C", "V", "N_TAN")))
+                    i += 1
+                    continue
+
+                if SUKUN_CH in ds:
+                    tagged_stream.append((w_idx, ("C",)))
+                    i += 1
+                    continue
+
+                if ds & {DAGGER_CH, SILA_W_CH, SILA_Y_CH}:
+                    tagged_stream.append((w_idx, ("C", "V")))
+                    tagged_stream.append((w_idx, ("M",)))
+                    i += 1
+                    continue
+
+                if ds & {FATHA_CH, DAMMA_CH, KASRA_CH}:
+                    prev_is_short_v = bool(tagged_stream) and bool(tagged_stream[-1][1]) and tagged_stream[-1][1][-1] == "V"
+                    if (
+                        i == n - 1
+                        and w_idx < len(words) - 1
+                        and ch == "ه"
+                        and bool(ds & {DAMMA_CH, KASRA_CH})
+                        and prev_is_short_v
+                        and not _is_root_ha_word(raw_skel)
+                    ):
+                        # Primary branch for pronoun hā' matches _phonemes_from_hemistich option 0
+                        next_g = self._segment_word_graphemes(_expand_phonetic_word(words[w_idx + 1]))
+                        if self._starts_with_wasl(next_g):
+                            tagged_stream.append((w_idx, ("C", "V")))
+                        else:
+                            tagged_stream.append((w_idx, ("C", "V", "M")))
+                    else:
+                        tagged_stream.append((w_idx, ("C", "V")))
+                    i += 1
+                    continue
+
+                i += 1
+
+        if lengthen_final and tagged_stream:
+            last_wi, last_frag = tagged_stream[-1]
+            if last_frag == ("C", "V"):
+                tagged_stream[-1] = (last_wi, ("C", "V", "M"))
+
+        flat_ph: List[Tuple[int, str]] = []
+        for wi, frag in tagged_stream:
+            for p in frag:
+                flat_ph.append((wi, "C" if p == "N_TAN" else p))
+
+        # Syllabify while tracking which word owns each syllable onset
+        word_weights: List[List[str]] = [[] for _ in words]
+        last_owner: Optional[int] = None
+        m = len(flat_ph)
+        i = 0
+        while i < m:
+            wi, ph = flat_ph[i]
+            if ph == "C":
+                if i + 1 < m and flat_ph[i + 1][1] == "V":
+                    codas = 0
+                    j = i + 2
+                    while j < m:
+                        _, pj = flat_ph[j]
+                        if pj == "M":
+                            codas += 1
+                            j += 1
+                        elif pj == "C" and (j + 1 >= m or flat_ph[j + 1][1] != "V"):
+                            codas += 1
+                            j += 1
+                        else:
+                            break
+                    sym = "L" if codas == 0 else ("H" if codas == 1 else "S")
+                    word_weights[wi].append(sym)
+                    last_owner = wi
+                    i = j
+                else:
+                    if last_owner is not None and word_weights[last_owner]:
+                        if word_weights[last_owner][-1] == "L":
+                            word_weights[last_owner][-1] = "H"
+                        elif word_weights[last_owner][-1] == "H":
+                            word_weights[last_owner][-1] = "S"
+                    i += 1
+            elif ph == "M":
+                if last_owner is not None and word_weights[last_owner]:
+                    if word_weights[last_owner][-1] == "L":
+                        word_weights[last_owner][-1] = "H"
+                    elif word_weights[last_owner][-1] == "H":
+                        word_weights[last_owner][-1] = "S"
+                i += 1
+            else:
+                i += 1
+
+        return [
+            {"word": w, "weights": "".join(ww), "syllables": str(len(ww))}
+            for w, ww in zip(words, word_weights)
+        ]
+
+    def closest_template_alignment(
+        self,
+        weight_str: str,
+        meter: str,
+        *,
+        role: str = "any",
+    ) -> Optional[Dict[str, object]]:
+        """Return closest valid Khalil template, edit distance, syllable delta, and first broken foot index."""
+        if not weight_str or meter not in self._grammar:
+            return None
+        _, variants = self._grammar[meter]
+        rules = self._rules.get(meter, [])
+        best_dist = 999
+        best_feet: List[Tuple[str, str]] = []
+        for v_idx, foot_specs in enumerate(variants):
+            rule = rules[v_idx] if v_idx < len(rules) else None
+            clean_specs = [
+                {p: n for p, n in f.items() if not any(mk in n for mk in RARE_ZIHAF_MARKERS)} or f
+                for f in foot_specs
+            ]
+            last_spec = clean_specs[-1]
+            if role == "arud" and rule is not None:
+                filtered = {p: n for p, n in last_spec.items() if p in rule.valid_aruds}
+                if filtered:
+                    last_spec = filtered
+            specs = list(clean_specs[:-1]) + [last_spec]
+            for combo in itertools.product(*(s.items() for s in specs)):
+                tgt = "".join(p for p, _ in combo)
+                if abs(len(tgt) - len(weight_str)) >= best_dist:
+                    continue
+                d = self._edit_distance(weight_str, tgt)
+                if d < best_dist:
+                    best_dist = d
+                    best_feet = list(combo)
+                    if d == 0:
+                        break
+        if not best_feet:
+            return None
+        target_str = "".join(p for p, _ in best_feet)
+        pos = 0
+        broken_foot: Optional[int] = None
+        broken_pos: Optional[int] = None
+        expected_foot_name: Optional[str] = None
+        expected_foot_pat: Optional[str] = None
+        actual_foot_pat: Optional[str] = None
+        for f_idx, (pat, name) in enumerate(best_feet, start=1):
+            actual = weight_str[pos : pos + len(pat)]
+            if actual != pat:
+                broken_foot = f_idx
+                broken_pos = pos
+                expected_foot_name = name
+                expected_foot_pat = pat
+                actual_foot_pat = actual or "(ناقص)"
+                break
+            pos += len(pat)
+        if broken_foot is None and pos < len(weight_str):
+            broken_foot = len(best_feet)
+            broken_pos = pos
+            expected_foot_name = best_feet[-1][1]
+            expected_foot_pat = best_feet[-1][0]
+            actual_foot_pat = weight_str[pos:]
+        return {
+            "edit_distance": best_dist,
+            "syllable_delta": len(weight_str) - len(target_str),
+            "actual_syllables": len(weight_str),
+            "target_syllables": len(target_str),
+            "target_weights": target_str,
+            "target_tafail": [n for _, n in best_feet],
+            "broken_foot": broken_foot,
+            "broken_syllable_index": broken_pos,
+            "expected_foot": expected_foot_name,
+            "expected_pattern": expected_foot_pat,
+            "actual_pattern": actual_foot_pat,
+        }
+
     def syllabify_arabic_line(self, text: str, lengthen_final: bool = True) -> List[str]:
         """Return unique candidate L/H/S syllable-weight strings for a vocalized hemistich."""
         readings = self._phonemes_from_hemistich(text, lengthen_final_vowel=lengthen_final)

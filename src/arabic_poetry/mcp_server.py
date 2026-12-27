@@ -36,6 +36,7 @@ try:
         TATWEEL_CH,
         _detect_corrupted_diacritics,
         _has_dangling_sadr_end,
+        _norm_rhyme_word,
         _rawi_matches,
         classify_tafila_zihaf,
         weights_to_khalil_symbols,
@@ -55,6 +56,7 @@ except ImportError:
         TATWEEL_CH,
         _detect_corrupted_diacritics,
         _has_dangling_sadr_end,
+        _norm_rhyme_word,
         _rawi_matches,
         classify_tafila_zihaf,
         weights_to_khalil_symbols,
@@ -562,33 +564,363 @@ class SaalukArudMCPServer:
         else:
             ajuz_action = "keep"
 
-        return {
+        include_rules = bool(args.get("include_meter_rules", False))
+        s_words = self.verifier.word_syllable_breakdown(sadr, lengthen_final=not sadr.rstrip().endswith(TATWEEL_CH))
+        a_words = self.verifier.word_syllable_breakdown(ajuz, lengthen_final=True)
+        s_align = None if s_scan["prosody_valid"] else self.verifier.closest_template_alignment(
+            r.sadr_weights, target_meter, role="arud"
+        )
+        a_align = None if a_scan["prosody_valid"] else self.verifier.closest_template_alignment(
+            r.ajuz_weights, target_meter, role="any"
+        )
+        poetic = self.auditor.audit_poetic_strength(sadr, ajuz)
+
+        out: Dict[str, Any] = {
             "ready": fully_valid,
             "sadr_action": sadr_action,
             "ajuz_action": ajuz_action,
             "meter": target_meter,
             "meter_ar": METER_LATTICE_GRAMMAR[target_meter][0],
-            "meter_rules": self._meter_rule_card(target_meter),
             "sadr_analysis": {
                 "arud_writing": r.sadr_arud_writing,
                 "weights": r.sadr_weights,
-                "symbols": r.sadr_symbols,
+                "words": s_words,
                 "tafail": s_tafail,
                 "valid_alone": s_scan["prosody_valid"],
+                "syllable_delta": s_align["syllable_delta"] if s_align else 0,
+                "target_pattern": s_align["target_weights"] if s_align else r.sadr_weights,
                 "nahw_sarf_errors": s_scan["nahw_sarf_errors"],
             },
             "ajuz_analysis": {
                 "arud_writing": r.ajuz_arud_writing,
                 "weights": r.ajuz_weights,
-                "symbols": r.ajuz_symbols,
+                "words": a_words,
                 "tafail": a_tafail,
                 "valid_alone": a_scan["prosody_valid"],
+                "syllable_delta": a_align["syllable_delta"] if a_align else 0,
+                "target_pattern": a_align["target_weights"] if a_align else r.ajuz_weights,
                 "qafiya": r.qafiya_info,
                 "nahw_sarf_errors": a_scan["nahw_sarf_errors"],
             },
+            "poetic_strength": poetic,
             "prosody_diagnosis": r.diagnosis,
             "nahw_sarf_categories": fr.categories,
             "repair_instructions": instructions or ["البيت سليم عروضياً ونحوياً وصرفياً بالكامل — لا يحتاج تعديلاً."],
+        }
+        if include_rules:
+            out["meter_rules"] = self._meter_rule_card(target_meter)
+        return out
+
+    def _find_broken_word(
+        self, words_map: List[Dict[str, str]], broken_syl_idx: Optional[int]
+    ) -> Optional[str]:
+        if broken_syl_idx is None or not words_map:
+            return None
+        cur = 0
+        for item in words_map:
+            n_syl = len(item.get("weights", ""))
+            if broken_syl_idx < cur + n_syl:
+                return f"{item['word']} ({item['weights']})"
+            cur += n_syl
+        last = words_map[-1]
+        return f"{last['word']} ({last['weights']})"
+
+    def tool_evaluate_candidates(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Batch Generate-and-Punish Poetic Tournament (Anti-Loop Engine).
+
+        Evaluates 1..12 candidate bayts or hemistichs in ONE call (<10 ms), punishing broken
+        meter/qafiya/Nahw/Sarf AND robotic AI cliché filler (ركاكة), rewarding vivid classical
+        poetry, and returning either the winning bayt or compact word-aligned repair guidance
+        plus already-valid sadrs to lock (eliminating endless 1-by-1 LLM loops).
+        """
+        target_meter = _clean_meter(args.get("target_meter"))
+        if not target_meter:
+            raise ValueError("Parameter 'target_meter' is required.")
+        raw_cands = args.get("candidates")
+        if not isinstance(raw_cands, list) or not raw_cands:
+            raise ValueError("Parameter 'candidates' must be a non-empty list (recommended 6-8 drafts).")
+        if len(raw_cands) > 12:
+            raw_cands = raw_cands[:12]
+
+        target_rawi = str(args.get("target_rawi")).strip() if args.get("target_rawi") else None
+        locked_sadr = _clean_hemistich(args["locked_sadr"], "locked_sadr") if args.get("locked_sadr") else None
+        is_opening = bool(args.get("is_opening_bayt", True))
+        req_darb = str(args.get("required_darb_class")).strip() if args.get("required_darb_class") else None
+        req_haraka = str(args.get("required_rawi_haraka")).strip() if args.get("required_rawi_haraka") else None
+        raw_req_ridf = args.get("required_ridf")
+        has_req_ridf = raw_req_ridf is not None
+        norm_req_ridf: Optional[str] = None
+        if has_req_ridf:
+            rv = str(raw_req_ridf).strip().lower()
+            if rv in ("", "none", "null", "لا يوجد"):
+                norm_req_ridf = None
+            elif rv in ("alif", "waw_ya"):
+                norm_req_ridf = rv
+            else:
+                raise ValueError("Parameter 'required_ridf' must be 'alif', 'waw_ya', or ''/'none'.")
+        req_tasis = args.get("required_tasis")
+        has_req_tasis = isinstance(req_tasis, bool)
+        used_rhymes = {
+            _norm_rhyme_word(str(w))
+            for w in (args.get("used_rhyme_words") or [])
+            if str(w).strip()
+        }
+        allow_rare = _parse_mode_rare(args.get("mode"), default_rare=False)
+        min_quality = int(args.get("min_quality", 70))
+
+        # Mode A: standalone sadr-only batch when items are strings and no locked_sadr
+        if locked_sadr is None and all(isinstance(c, str) for c in raw_cands):
+            role = str(args.get("role", "sadr")).strip().lower()
+            if role not in ("sadr", "ajuz"):
+                role = "sadr"
+            passed_h: List[Dict[str, Any]] = []
+            failed_h: List[Dict[str, Any]] = []
+            for idx, raw_s in enumerate(raw_cands, start=1):
+                txt = _clean_hemistich(raw_s, f"candidates[{idx}]")
+                sc = self.tool_scan_hemistich({
+                    "text": txt,
+                    "target_meter": target_meter,
+                    "role": role,
+                    "allow_tasri": is_opening if role == "sadr" else False,
+                    "mode": "classical" if allow_rare else "strict",
+                })
+                poet = self.auditor.audit_poetic_strength(txt, "")
+                penalties: List[str] = []
+                reward = 100
+                if not sc["prosody_valid"]:
+                    reward -= 50
+                    penalties.append(f"عروض (-50): {sc['diagnosis'] or 'خارج الوزن'}")
+                if sc["nahw_sarf_errors"]:
+                    reward -= 35 * len(sc["nahw_sarf_errors"])
+                    penalties.extend(f"نحو/صرف (-35): {e}" for e in sc["nahw_sarf_errors"])
+                if poet["rakaka_penalty"] > 0:
+                    reward -= int(poet["rakaka_penalty"])
+                    penalties.extend(f"ركاكة/حشو: {w}" for w in poet["warnings"])
+                if sc["valid"]:
+                    passed_h.append({
+                        "candidate_index": idx,
+                        "text": txt,
+                        "reward": reward,
+                        "poetic_score": poet["poetic_score"],
+                        "tafail": sc["matches"][0]["tafail"],
+                        "darb_class": sc["matches"][0]["darb_class"],
+                        "penalties": penalties,
+                    })
+                else:
+                    al = self.verifier.closest_template_alignment(
+                        sc["primary_weights"], target_meter, role="arud" if role == "sadr" else "any"
+                    )
+                    wmap = self.verifier.word_syllable_breakdown(txt)
+                    failed_h.append({
+                        "candidate_index": idx,
+                        "text": txt,
+                        "reward": reward,
+                        "edit_distance": al["edit_distance"] if al else 99,
+                        "syllable_delta": al["syllable_delta"] if al else 0,
+                        "broken_word": self._find_broken_word(wmap, al["broken_syllable_index"] if al else None),
+                        "words": wmap,
+                        "penalties": penalties,
+                    })
+            passed_h.sort(key=lambda x: (-x["reward"], -x["poetic_score"]))
+            failed_h.sort(key=lambda x: (x["edit_distance"], -x["reward"]))
+            return {
+                "status": "ACCEPTED" if passed_h else "RETRY_BATCH",
+                "mode": f"hemistich_batch:{role}",
+                "meter": target_meter,
+                "evaluated": len(raw_cands),
+                "passed_count": len(passed_h),
+                "winner": passed_h[0] if passed_h else None,
+                "runner_ups": passed_h[1:3],
+                "closest_failures": [] if passed_h else failed_h[:2],
+                "next_step": (
+                    "تم قبول الشطر الفائز — انتقل لتوليد 6 أعجاز قوية وتمريرها مع locked_sadr في استدعاء واحد لـ evaluate_candidates."
+                    if passed_h and role == "sadr"
+                    else ("تم قبول الشطر الفائز." if passed_h else "أعد إرسال دفعة واحدة من 6 أشطر شعرية قوية مع مراعاة فرق المقاطع في closest_failures (بحد أقصى 3 جولات).")
+                ),
+            }
+
+        # Mode B: Full bayts OR locked_sadr + ajuz batch
+        pairs: List[Tuple[int, str, str]] = []
+        for idx, item in enumerate(raw_cands, start=1):
+            if isinstance(item, dict):
+                s = _clean_hemistich(item.get("sadr") or locked_sadr, f"candidates[{idx}].sadr")
+                a = _clean_hemistich(item.get("ajuz"), f"candidates[{idx}].ajuz")
+                pairs.append((idx, s, a))
+            elif isinstance(item, str) and locked_sadr:
+                pairs.append((idx, locked_sadr, _clean_hemistich(item, f"candidates[{idx}]")))
+            else:
+                raise ValueError(
+                    f"candidates[{idx}] must be {{'sadr': ..., 'ajuz': ...}} (or string ajuz when locked_sadr is set)."
+                )
+
+        passed: List[Dict[str, Any]] = []
+        failed: List[Dict[str, Any]] = []
+        valid_sadrs_seen: Dict[str, Dict[str, Any]] = {}
+
+        for idx, sadr, ajuz in pairs:
+            r = self.verifier.evaluate_bayt(
+                sadr,
+                ajuz,
+                target_meter=target_meter,
+                strict_arud=True,
+                allow_tasri=is_opening,
+                allow_rare_zihafat=allow_rare,
+            )
+            fr = self.auditor.audit_bayt(sadr, ajuz)
+            poet = self.auditor.audit_poetic_strength(sadr, ajuz)
+
+            hard_penalties: List[str] = []
+            soft_penalties: List[str] = []
+            reward = 100
+
+            if not r.valid:
+                reward -= 50
+                hard_penalties.append(f"كسر عروضي (-50): {'؛ '.join(r.diagnosis) or 'خارج الوزن'}")
+            if target_rawi is not None and not _rawi_matches(r.rawi, target_rawi):
+                reward -= 35
+                hard_penalties.append(f"اختلاف الروي (-35): وُجد ({r.rawi or '—'}) والمطلوب ({target_rawi})")
+            if req_haraka is not None and r.rawi_haraka != req_haraka:
+                reward -= 30
+                hard_penalties.append(f"إقواء (-30): حركة الروي ({r.rawi_haraka}) والمطلوب ({req_haraka})")
+            if req_darb is not None and r.valid and r.darb_class != req_darb:
+                reward -= 30
+                hard_penalties.append(f"اختلاف الضرب (-30): ({r.darb_tafila}/{r.darb_class}) والمطلوب ({req_darb})")
+            if has_req_ridf and r.ridf != norm_req_ridf:
+                reward -= 25
+                hard_penalties.append(f"سناد الردف (-25): وُجد ({r.ridf or 'لا يوجد'}) والمطلوب ({norm_req_ridf or 'لا يوجد'})")
+            bayt_tasis = bool(r.qafiya_info.get("tasis"))
+            if has_req_tasis and bayt_tasis != req_tasis:
+                reward -= 25
+                hard_penalties.append(f"سناد التأسيس (-25): تأسيس البيت ({bayt_tasis}) والمطلوب ({req_tasis})")
+            ajuz_words_raw = ajuz.strip().split()
+            rhyme_norm = _norm_rhyme_word(ajuz_words_raw[-1]) if ajuz_words_raw else ""
+            if rhyme_norm and rhyme_norm in used_rhymes:
+                reward -= 30
+                hard_penalties.append(f"إيطاء (-30): تكرار كلمة القافية ({rhyme_norm})")
+            if not fr.ok:
+                reward -= 35 * len(fr.hard_errors)
+                hard_penalties.extend(f"نحو/صرف/تشكيل (-35): {e}" for e in fr.hard_errors)
+
+            if poet["rakaka_penalty"] > 0:
+                reward -= int(poet["rakaka_penalty"])
+                soft_penalties.extend(f"ركاكة/حشو: {w}" for w in poet["warnings"])
+
+            if not hard_penalties:
+                passed.append({
+                    "candidate_index": idx,
+                    "sadr": sadr,
+                    "ajuz": ajuz,
+                    "reward": reward,
+                    "poetic_score": poet["poetic_score"],
+                    "darb_tafila": r.darb_tafila,
+                    "darb_class": r.darb_class,
+                    "rawi": r.rawi,
+                    "rawi_haraka": r.rawi_haraka,
+                    "ridf": r.ridf,
+                    "tasis": bayt_tasis,
+                    "rhyme_word": rhyme_norm,
+                    "sadr_tafail": r.sadr_tafail,
+                    "ajuz_tafail": r.ajuz_tafail,
+                    "penalties": soft_penalties,
+                })
+            else:
+                # Harvest valid sadrs so the next round only needs to rewrite ajuz!
+                if sadr not in valid_sadrs_seen:
+                    s_ok = self.verifier.is_valid_sadr(
+                        sadr, target_meter, allow_tasri=is_opening, strict_arud=True, allow_rare_zihafat=allow_rare
+                    )
+                    s_hard, _ = self.auditor.audit_hemistich(sadr, is_ajuz=False)
+                    if s_ok and not s_hard:
+                        s_poet = self.auditor.audit_poetic_strength(sadr, "")
+                        valid_sadrs_seen[sadr] = {
+                            "sadr": sadr,
+                            "poetic_score": s_poet["poetic_score"],
+                            "warnings": s_poet["warnings"],
+                        }
+                failed.append({
+                    "candidate_index": idx,
+                    "sadr": sadr,
+                    "ajuz": ajuz,
+                    "reward": reward,
+                    "edit_distance": r.min_edit_distance,
+                    "penalties": hard_penalties + soft_penalties,
+                    "_sadr_weights": r.sadr_weights,
+                    "_ajuz_weights": r.ajuz_weights,
+                })
+
+        passed.sort(key=lambda x: (-x["reward"], -x["poetic_score"]))
+        failed.sort(key=lambda x: (x["edit_distance"], -x["reward"]))
+        best_sadrs = sorted(valid_sadrs_seen.values(), key=lambda x: -x["poetic_score"])[:2]
+
+        if passed:
+            winner = passed[0]
+            weak_warn = winner["poetic_score"] < min_quality
+            return {
+                "status": "ACCEPTED_WEAK_WARNING" if weak_warn else "ACCEPTED",
+                "meter": target_meter,
+                "meter_ar": METER_LATTICE_GRAMMAR[target_meter][0],
+                "evaluated": len(pairs),
+                "passed_count": len(passed),
+                "winner": winner,
+                "runner_ups": passed[1:3],
+                "locked_invariants_for_next_bayt": {
+                    "required_darb_class": winner["darb_class"],
+                    "required_rawi_haraka": winner["rawi_haraka"],
+                    "required_ridf": winner["ridf"] or "none",
+                    "required_tasis": winner["tasis"],
+                    "add_used_rhyme_word": winner["rhyme_word"],
+                },
+                "next_step": (
+                    "البيت سليم عروضياً ونحوياً لكن به حشو/ركاكة — يمكنك تحسينه بجولة واحدة فقط أو اعتماده والانتقال للبيت التالي."
+                    if weak_warn
+                    else "فاز البيت! اعتمده كما هو دون تعديل وانتقل للبيت التالي باستخدام locked_invariants_for_next_bayt."
+                ),
+            }
+
+        # Compact surgical feedback on ONLY top 2 closest failed drafts (with per-word syllable map!)
+        closest_out: List[Dict[str, Any]] = []
+        for fitem in failed[:2]:
+            sw = fitem.pop("_sadr_weights")
+            aw = fitem.pop("_ajuz_weights")
+            s_al = self.verifier.closest_template_alignment(sw, target_meter, role="arud")
+            a_al = self.verifier.closest_template_alignment(aw, target_meter, role="any")
+            s_wm = self.verifier.word_syllable_breakdown(fitem["sadr"])
+            a_wm = self.verifier.word_syllable_breakdown(fitem["ajuz"])
+            closest_out.append({
+                "candidate_index": fitem["candidate_index"],
+                "sadr": fitem["sadr"],
+                "ajuz": fitem["ajuz"],
+                "reward": fitem["reward"],
+                "edit_distance": fitem["edit_distance"],
+                "sadr_delta": s_al["syllable_delta"] if s_al else 0,
+                "sadr_broken_word": self._find_broken_word(s_wm, s_al["broken_syllable_index"] if s_al else None) if (s_al and s_al["edit_distance"] > 0) else None,
+                "sadr_words": s_wm if (s_al and s_al["edit_distance"] > 0) else [],
+                "ajuz_delta": a_al["syllable_delta"] if a_al else 0,
+                "ajuz_broken_word": self._find_broken_word(a_wm, a_al["broken_syllable_index"] if a_al else None) if (a_al and a_al["edit_distance"] > 0) else None,
+                "ajuz_words": a_wm if (a_al and a_al["edit_distance"] > 0) else [],
+                "penalties": fitem["penalties"],
+            })
+
+        if best_sadrs:
+            next_msg = (
+                "لديك صدر سليم جاهز في best_valid_sadrs! ثبّته في locked_sadr وأرسل 6 أعجاز شعرية قوية جديدة في استدعاء واحد لـ evaluate_candidates (بحد أقصى 3 جولات)."
+            )
+        else:
+            next_msg = (
+                "لم ينجح أي مرشح. راجع فرق المقاطع (sadr_delta/ajuz_delta) والكلمة المكسورة في closest_failures، وأرسل دفعة واحدة من 6 أبيات شعرية فصيحة جديدة (بحد أقصى 3 جولات للبيت)."
+            )
+
+        return {
+            "status": "RETRY_BATCH",
+            "meter": target_meter,
+            "meter_ar": METER_LATTICE_GRAMMAR[target_meter][0],
+            "evaluated": len(pairs),
+            "passed_count": 0,
+            "winner": None,
+            "best_valid_sadrs": best_sadrs,
+            "closest_failures": closest_out,
+            "max_recommended_rounds": 3,
+            "next_step": next_msg,
         }
 
     def tool_audit_nahw_and_sarf(self, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -682,6 +1014,39 @@ class SaalukArudMCPServer:
 
     def list_tools(self) -> List[Dict[str, Any]]:
         return [
+            {
+                "name": "evaluate_candidates",
+                "description": (
+                    "PRIMARY COMPOSITION TOOL (Anti-Loop Batch Tournament). Submit 6-8 eloquent, fully vocalized "
+                    "candidate bayts (or 6-8 candidate ajuz endings with `locked_sadr`) in ONE call. Deterministically "
+                    "judges every candidate on Al-Khalil v3 prosody, Qafiya, poem invariants (darb/haraka/ridf/tasis/itaa), "
+                    "Nahw/Sarf, AND punishes robotic AI filler clichés (ركاكة). Returns the winning strong verse, "
+                    "valid sadrs to lock, or compact word-by-word syllable maps so you finish in 1-3 calls with ZERO loops."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "target_meter": {"type": "string", "description": "Required meter key (e.g. 'kamil', 'tawil', 'basit', 'wafir')."},
+                        "candidates": {
+                            "type": "array",
+                            "description": "Batch of 4-12 vocalized drafts: either [{sadr, ajuz}, ...] or [string, ...] (for sadr batch or ajuz batch with locked_sadr).",
+                            "items": {},
+                        },
+                        "locked_sadr": {"type": "string", "description": "Optional already-valid sadr to pair against every candidate ajuz string/object in this batch."},
+                        "role": {"type": "string", "enum": ["sadr", "ajuz"], "default": "sadr", "description": "Used only when candidates are plain strings without locked_sadr."},
+                        "target_rawi": {"type": "string", "description": "Optional expected rawi consonant (e.g. 'م', 'ل', 'ب')."},
+                        "is_opening_bayt": {"type": "boolean", "default": True, "description": "True for Bayt 1 (allows Tasri'); False for Bayts 2..N."},
+                        "required_darb_class": {"type": "string", "description": "Darb class locked by Bayt 1 (from winner's locked_invariants_for_next_bayt)."},
+                        "required_rawi_haraka": {"type": "string", "description": "Rawi vowel locked by Bayt 1 ('fatha'|'damma'|'kasra'|'sukun')."},
+                        "required_ridf": {"type": "string", "description": "Ridf locked by Bayt 1 ('alif'|'waw_ya'|'none')."},
+                        "required_tasis": {"type": "boolean", "description": "Ta'sis boolean locked by Bayt 1 (prevents sinad al-tasis)."},
+                        "used_rhyme_words": {"type": "array", "items": {"type": "string"}, "description": "Normalized rhyme words already used in previous bayts (prevents itaa)."},
+                        "mode": {"type": "string", "enum": ["strict", "classical"], "default": "strict"},
+                        "min_quality": {"type": "integer", "default": 70, "description": "Minimum anti-rakaka poetic score (0-100) before warning about filler clichés."},
+                    },
+                    "required": ["target_meter", "candidates"],
+                },
+            },
             {
                 "name": "verify_bayt",
                 "description": (
@@ -777,6 +1142,7 @@ class SaalukArudMCPServer:
                         "required_rawi_haraka": {"type": "string", "description": "Optional rawi vowel locked by bayt 1 ('fatha'|'damma'|'kasra'|'sukun')."},
                         "required_ridf": {"type": "string", "description": "Optional ridf locked by bayt 1 ('alif'|'waw_ya'|'')."},
                         "mode": {"type": "string", "enum": ["strict", "classical"], "default": "strict"},
+                        "include_meter_rules": {"type": "boolean", "default": False, "description": "Include full meter_rules grammar card (default False to keep output compact)."},
                     },
                     "required": ["sadr", "ajuz", "target_meter"],
                 },
@@ -850,14 +1216,14 @@ class SaalukArudMCPServer:
             num_bayts = str(arguments.get("num_bayts") or "4")
             style = str(arguments.get("style") or "فصيح كلاسيكي رصين")
             text = (
-                f"اكتب قصيدة عربية فصيحة مشكولة بالكامل ({num_bayts} أبيات) عن «{topic}» "
+                f"اكتب قصيدة عربية فصيحة قوية ومشكولة بالكامل ({num_bayts} أبيات) عن «{topic}» "
                 f"بأسلوب «{style}» على بحر `{meter}` وروي `{rawi}`.\n\n"
-                "التزم بهذه الخطوات الحتمية باستخدام أدوات `saaluk-arud-mcp`:\n"
-                f"1. استدعِ `list_meters_and_rules(meter='{meter}')` لمعرفة التفاعيل والأعاريض والأضرب القياسية.\n"
-                "2. لكل بيت، اكتب الصدر مشكولاً بالكامل وافحصه أولاً بـ `scan_hemistich(role='sadr', mode='strict')`.\n"
-                "3. أكمِل العجز وافحص البيت الكامل بـ `verify_bayt(mode='strict', check_nahw=True, allow_tasri=(bayt==1))`.\n"
-                "4. إذا فشل أي بيت عروضياً أو نحوياً أو صرفياً، استدعِ `diagnose_and_guide_repair` وأصلِح الشطر/التفعيلة المكسورة فقط ثم أعد الفحص حتى يصبح `accepted=true`.\n"
-                "5. بعد إتمام جميع الأبيات، استدعِ `verify_poem(mode='strict', check_nahw=True)` وتأكد من نجاح **9/9 بوابات** (وحدة البحر، توحيد الضرب، وحدة الروي، منع الإقواء، سناد الردف، سناد التأسيس، الإيطاء، هاء الوصل، والسلامة النحوية والصرفية) قبل عرض القصيدة للمستخدم."
+                "اتبع بروتوكول البطولة الدفعية (ممنوع تماماً الدخول في لوب فردي أو استخدام حشو آلي ركيك مثل «في كل حين/مدى الدهر/بغير تردد»):\n"
+                "1. لكل بيت، ألّف **6 إلى 8 مرشحات شعرية قوية وجزلة** دفعة واحدة وأرسلها معاً في استدعاء **واحد** لأداة `evaluate_candidates`.\n"
+                "2. إذا فاز مرشح (`status='ACCEPTED'`)، اعتمده فوراً وثبّت `locked_invariants_for_next_bayt` للبيت التالي.\n"
+                "3. إذا لم يفز أي مرشح ولكن وُجد صدر سليم في `best_valid_sadrs`، ثبّته في `locked_sadr` وأرسل 6 أعجاز قوية جديدة في استدعاء واحد.\n"
+                "4. **سقف صارم:** بحد أقصى **3 جولات** لكل بيت — لا تناقش نفسك مطوّلاً ولا تكرر `scan_hemistich`/`verify_bayt` بيتاً ببيت.\n"
+                "5. بعد اكتمال الأبيات، استدعِ `verify_poem(mode='strict', check_nahw=True)` مرة واحدة للتأكد من نجاح **9/9 بوابات** ثم اعرض القصيدة النهائية مباشرة."
             )
             return {
                 "description": f"Compose a verified {num_bayts}-bayt poem on {topic}",
@@ -983,9 +1349,11 @@ class SaalukArudMCPServer:
                         "version": SERVER_VERSION,
                     },
                     "instructions": (
-                        "Use these deterministic Al-Khalil v3 + Classical Arabic Nahw/Sarf tools to verify "
-                        "and iteratively repair vocalized classical Arabic poetry across all 16 meters until "
-                        "100% prosodic, qafiya, syntactic, and morphological compliance is achieved."
+                        "ANTI-LOOP COMPOSITION PROTOCOL: When composing classical Arabic poetry, DO NOT call "
+                        "scan_hemistich/verify_bayt one draft at a time in a loop. Instead, generate 6-8 strong, "
+                        "vivid, vocalized candidates in ONE turn and call `evaluate_candidates` to score, punish "
+                        "meter/Nahw/Sarf/cliché-rakaka flaws, and pick the best winner (hard cap: 3 rounds per bayt). "
+                        "Use `verify_poem` once at the end to verify all 9 gates."
                     ),
                 })
 
@@ -1003,6 +1371,7 @@ class SaalukArudMCPServer:
                 if not isinstance(targs, dict):
                     return _err(-32602, "Tool arguments must be an object.")
                 handlers = {
+                    "evaluate_candidates": self.tool_evaluate_candidates,
                     "verify_bayt": self.tool_verify_bayt,
                     "verify_poem": self.tool_verify_poem,
                     "scan_hemistich": self.tool_scan_hemistich,

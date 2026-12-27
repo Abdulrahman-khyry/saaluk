@@ -82,6 +82,7 @@ def test_initialize_and_discovery(srv: SaalukArudMCPServer) -> None:
     tools = _rpc(srv, "tools/list")["result"]["tools"]
     tool_names = {t["name"] for t in tools}
     assert tool_names == {
+        "evaluate_candidates",
         "verify_bayt",
         "verify_poem",
         "scan_hemistich",
@@ -206,8 +207,11 @@ def test_scan_hemistich_and_diagnose_repair(srv: SaalukArudMCPServer) -> None:
     assert diag["ready"] is False
     assert diag["sadr_action"] == "keep"
     assert diag["ajuz_action"] == "rewrite_ajuz"
+    assert "meter_rules" not in diag  # compact by default to prevent LLM context bloat
     assert diag["sadr_analysis"]["valid_alone"] is True
     assert diag["sadr_analysis"]["tafail"] == ["فَعُولُنْ", "مَفَاعِيلُنْ", "فَعُولُنْ", "مَفَاعِلُنْ"]
+    assert "".join(w["weights"] for w in diag["sadr_analysis"]["words"]) == diag["sadr_analysis"]["weights"]
+    assert "".join(w["weights"] for w in diag["ajuz_analysis"]["words"]) == diag["ajuz_analysis"]["weights"]
     assert diag["ajuz_analysis"]["valid_alone"] is False
     assert len(diag["repair_instructions"]) >= 2
 
@@ -245,6 +249,94 @@ def test_scan_hemistich_and_diagnose_repair(srv: SaalukArudMCPServer) -> None:
         },
     })["result"]["structuredContent"]
     assert vb_ta["accepted"] is True and vb_ta["rawi_matches"] is True
+
+
+def test_evaluate_candidates_batch_tournament_and_anti_rakaka(srv: SaalukArudMCPServer) -> None:
+    # 1. Tournament ranks vivid classical verse ABOVE AI cliché padded verse, and rejects broken/itaa/Nahw drafts
+    tourney = _rpc(srv, "tools/call", {
+        "name": "evaluate_candidates",
+        "arguments": {
+            "target_meter": "kamil",
+            "target_rawi": "م",
+            "is_opening_bayt": False,
+            "required_darb_class": "sahih",
+            "required_rawi_haraka": "kasra",
+            "required_ridf": "none",
+            "used_rhyme_words": ["المتبسم"],
+            "candidates": [
+                # Broken ajuz
+                {"sadr": "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ", "ajuz": "وَبِيضُ الْهِنْدُ تَقْطُرُ مِنْ دَمِي"},
+                # Valid meter + Nahw, but uses robotic AI cliché filler (فِي كُلِّ حِينِ) -> penalized!
+                {"sadr": "وَلَقَدْ ذَكَرْتُكِ فِي كُلِّ حِينِ نَوَاهِلٌ", "ajuz": "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي"},
+                # Itaa violation (repeats used rhyme word المتبسم)
+                {"sadr": "فَوَدِدْتُ تَقْبِيلَ السُّيُوفِ لِأَنَّهَا", "ajuz": "لَمَعَتْ كَبَارِقِ ثَغْرِكِ الْمُتَبَسِّمِ"},
+                # Clean, vivid classical winner (Antara)
+                {"sadr": "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ", "ajuz": "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي"},
+            ],
+        },
+    })["result"]["structuredContent"]
+    assert tourney["status"] == "ACCEPTED"
+    assert tourney["winner"]["candidate_index"] == 4
+    assert tourney["winner"]["reward"] == 100
+    assert tourney["locked_invariants_for_next_bayt"]["required_darb_class"] == "sahih"
+    assert tourney["locked_invariants_for_next_bayt"]["required_rawi_haraka"] == "kasra"
+
+    # 2. When 0 full bayts pass, harvests best_valid_sadrs + word-level syllable alignment
+    retry = _rpc(srv, "tools/call", {
+        "name": "evaluate_candidates",
+        "arguments": {
+            "target_meter": "kamil",
+            "target_rawi": "م",
+            "candidates": [
+                {"sadr": "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ", "ajuz": "وَبِيضُ الْهِنْدُ تَقْطُرُ مِنْ دَمِي"},
+            ],
+        },
+    })["result"]["structuredContent"]
+    assert retry["status"] == "RETRY_BATCH"
+    assert len(retry["best_valid_sadrs"]) == 1
+    assert retry["best_valid_sadrs"][0]["sadr"] == "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ"
+    assert retry["closest_failures"][0]["ajuz_delta"] == -2
+    assert retry["closest_failures"][0]["ajuz_broken_word"] is not None
+    assert retry["closest_failures"][0]["ajuz_words"]
+
+    # 3. locked_sadr + batch of ajuz strings finishes in 1 call
+    locked_res = _rpc(srv, "tools/call", {
+        "name": "evaluate_candidates",
+        "arguments": {
+            "target_meter": "kamil",
+            "target_rawi": "م",
+            "locked_sadr": "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ",
+            "candidates": [
+                "وَبِيضُ الْهِنْدُ تَقْطُرُ مِنْ دَمِي",
+                "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي",
+            ],
+        },
+    })["result"]["structuredContent"]
+    assert locked_res["status"] == "ACCEPTED"
+    assert locked_res["winner"]["candidate_index"] == 2
+
+    # 4. Sadr-only string batch
+    sadr_batch = _rpc(srv, "tools/call", {
+        "name": "evaluate_candidates",
+        "arguments": {
+            "target_meter": "tawil",
+            "role": "sadr",
+            "candidates": [
+                "قِفَا نَبْكِ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+                "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+            ],
+        },
+    })["result"]["structuredContent"]
+    assert sadr_batch["status"] == "ACCEPTED"
+    assert sadr_batch["winner"]["candidate_index"] == 2
+
+    # 5. Anti-rakaka cliché punishment directly ranks clean poetry higher than cliché padding
+    cliche_check = srv.auditor.audit_poetic_strength(
+        "أَمْضِي إِلَى الْعَلْيَاءِ فِي كُلِّ حِينِ",
+        "أَبْنِي مَعَالِي الْمَجْدِ دُونَ تَرَدُّدِ",
+    )
+    assert cliche_check["rakaka_penalty"] >= 40
+    assert len(cliche_check["cliche_hits"]) >= 2
 
 
 def test_audit_nahw_sarf_and_list_meters_and_prompts_resources(srv: SaalukArudMCPServer) -> None:
