@@ -805,6 +805,43 @@ class SaalukArudMCPServer:
                 reward -= int(poet["rakaka_penalty"])
                 soft_penalties.extend(f"ركاكة/حشو: {w}" for w in poet["warnings"])
 
+            # Prosodic musicality / rhythm scoring (prevents stiff Rajaz-heavy Kamil & over-zihafed verses)
+            rhythm_penalty = 0
+            if r.valid:
+                all_taf = r.sadr_tafail + r.ajuz_tafail
+                if target_meter == "kamil":
+                    s_salim = sum(1 for t in r.sadr_tafail if t == "مُتَفَاعِلُنْ")
+                    a_salim = sum(1 for t in r.ajuz_tafail if t == "مُتَفَاعِلُنْ")
+                    tot_salim = s_salim + a_salim
+                    if tot_salim <= 1:
+                        rhythm_penalty += 15
+                        soft_penalties.append(
+                            f"إيقاع (-15): إفراط في الإضمار بالكامل ({tot_salim} تفعيلة مُتَفَاعِلُنْ سالمة فقط — البيت يميل للرجز)"
+                        )
+                    elif s_salim == 0 or a_salim == 0:
+                        rhythm_penalty += 8
+                        soft_penalties.append(
+                            "إيقاع (-8): أحد الشطرين يخلو من مُتَفَاعِلُنْ السالمة (إيقاع رجز)"
+                        )
+                elif target_meter == "wafir":
+                    hashw_taf = r.sadr_tafail[:-1] + r.ajuz_tafail[:-1]
+                    w_salim = sum(1 for t in hashw_taf if t == "مُفَاعَلَتُنْ")
+                    if hashw_taf and w_salim == 0:
+                        rhythm_penalty += 12
+                        soft_penalties.append(
+                            "إيقاع (-12): إفراط في العصب بالوافر (0 تفعيلة مُفَاعَلَتُنْ سالمة)"
+                        )
+                else:
+                    hashw_z = r.sadr_zihafat[:-1] + r.ajuz_zihafat[:-1]
+                    if len(hashw_z) >= 4:
+                        non_salim = sum(1 for z in hashw_z if z != "سالمة")
+                        if non_salim / len(hashw_z) >= 0.75:
+                            rhythm_penalty += 8
+                            soft_penalties.append("إيقاع (-8): كثرة الزحافات في الحشو")
+                reward -= rhythm_penalty
+                if is_opening and r.is_tasri:
+                    reward = min(105, reward + 5)  # Classical preference for Tasri' on opening bayt
+
             if not hard_penalties:
                 passed.append({
                     "candidate_index": idx,
@@ -1017,11 +1054,10 @@ class SaalukArudMCPServer:
             {
                 "name": "evaluate_candidates",
                 "description": (
-                    "PRIMARY COMPOSITION TOOL (Anti-Loop Batch Tournament). Submit 6-8 eloquent, fully vocalized "
-                    "candidate bayts (or 6-8 candidate ajuz endings with `locked_sadr`) in ONE call. Deterministically "
-                    "judges every candidate on Al-Khalil v3 prosody, Qafiya, poem invariants (darb/haraka/ridf/tasis/itaa), "
-                    "Nahw/Sarf, AND punishes robotic AI filler clichés (ركاكة). Returns the winning strong verse, "
-                    "valid sadrs to lock, or compact word-by-word syllable maps so you finish in 1-3 calls with ZERO loops."
+                    "PRIMARY COMPOSITION TOOL (Fast Anti-Loop Batch Tournament). DO NOT count syllables in your head! "
+                    "Immediately draft 4 quick, vivid, vocalized candidate bayts (or 4 ajuz endings with `locked_sadr`) "
+                    "and submit them in ONE call. Deterministically scores prosody, Qafiya, Nahw/Sarf, poetic rhythm "
+                    "(penalizing excessive idmar/Rajaz-heavy Kamil and AI cliché fillers), and picks the best winner in <10 ms."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -1029,7 +1065,7 @@ class SaalukArudMCPServer:
                         "target_meter": {"type": "string", "description": "Required meter key (e.g. 'kamil', 'tawil', 'basit', 'wafir')."},
                         "candidates": {
                             "type": "array",
-                            "description": "Batch of 4-12 vocalized drafts: either [{sadr, ajuz}, ...] or [string, ...] (for sadr batch or ajuz batch with locked_sadr).",
+                            "description": "Fast batch of 4-8 vocalized drafts: either [{sadr, ajuz}, ...] or [string, ...] (for sadr batch or ajuz batch with locked_sadr).",
                             "items": {},
                         },
                         "locked_sadr": {"type": "string", "description": "Optional already-valid sadr to pair against every candidate ajuz string/object in this batch."},
@@ -1349,11 +1385,10 @@ class SaalukArudMCPServer:
                         "version": SERVER_VERSION,
                     },
                     "instructions": (
-                        "ANTI-LOOP COMPOSITION PROTOCOL: When composing classical Arabic poetry, DO NOT call "
-                        "scan_hemistich/verify_bayt one draft at a time in a loop. Instead, generate 6-8 strong, "
-                        "vivid, vocalized candidates in ONE turn and call `evaluate_candidates` to score, punish "
-                        "meter/Nahw/Sarf/cliché-rakaka flaws, and pick the best winner (hard cap: 3 rounds per bayt). "
-                        "Use `verify_poem` once at the end to verify all 9 gates."
+                        "FAST ANTI-LOOP PROTOCOL (ZERO MENTAL SCANSION): Never count Arabic syllables or scan feet "
+                        "inside your thinking/chain-of-thought — Python does 100% of prosody checking in 5 ms! "
+                        "Immediately draft 4 vivid, vocalized candidates by poetic ear and call `evaluate_candidates` "
+                        "right away (hard cap: 3 calls per bayt). Do NOT call scan_hemistich/verify_bayt in a 1-by-1 loop."
                     ),
                 })
 

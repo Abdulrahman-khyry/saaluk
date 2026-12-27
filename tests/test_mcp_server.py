@@ -338,6 +338,26 @@ def test_evaluate_candidates_batch_tournament_and_anti_rakaka(srv: SaalukArudMCP
     assert cliche_check["rakaka_penalty"] >= 40
     assert len(cliche_check["cliche_hits"]) >= 2
 
+    # 6. Musicality/rhythm scoring: musical Kamil (4 salim مُتَفَاعِلُنْ) beats Rajaz-heavy Kamil (5 idmar)
+    rhythm_res = _rpc(srv, "tools/call", {
+        "name": "evaluate_candidates",
+        "arguments": {
+            "target_meter": "kamil",
+            "target_rawi": "م",
+            "is_opening_bayt": False,
+            "candidates": [
+                # Only 1 salim مُتَفَاعِلُنْ + 5 مُتْفَاعِلُنْ (Rajaz-heavy Kamil)
+                {"sadr": "يَا عَبْلُ لَوْ أَبْصَرْتِنِي فِي حَوْمَتِي", "ajuz": "لَعَلِمْتِ أَنِّي لَا أُبَالِي بِالدَّمِ"},
+                # Rich musical Kamil (4 salim مُتَفَاعِلُنْ — Antara)
+                {"sadr": "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ", "ajuz": "مِنِّي وَبِيضُ الْهِنْدِ تَقْطُرُ مِنْ دَمِي"},
+            ],
+        },
+    })["result"]["structuredContent"]
+    assert rhythm_res["status"] == "ACCEPTED"
+    assert rhythm_res["winner"]["candidate_index"] == 2
+    assert rhythm_res["winner"]["reward"] > rhythm_res["runner_ups"][0]["reward"]
+    assert any("إفراط في الإضمار" in p for p in rhythm_res["runner_ups"][0]["penalties"])
+
 
 def test_audit_nahw_sarf_and_list_meters_and_prompts_resources(srv: SaalukArudMCPServer) -> None:
     # Sarf & Nahw catches
