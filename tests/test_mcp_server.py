@@ -1,7 +1,7 @@
 """End-to-end tests for the zero-dependency Sa'luk Al-Khalil v3 + Nahw/Sarf MCP Server.
 
 Tests BOTH:
-  1. Direct in-process protocol dispatch (all 6 tools, 2 prompts, 2 resources, security caps).
+  1. Direct in-process protocol dispatch (all 7 tools, 2 prompts, 2 resources, security caps).
   2. Real stdio subprocess execution of BOTH `python -m arabic_poetry.mcp_server` AND the
      standalone zero-install plugin script `plugins/saaluk-arud/server/saaluk_arud_mcp.py`
      using both newline-delimited JSON and Content-Length framed messages.
@@ -99,7 +99,7 @@ def test_initialize_and_discovery(srv: SaalukArudMCPServer) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 3. All 6 Tools Functional & Critical Prosody / Nahw / Sarf Verification
+# 3. All 7 Tools Functional & Critical Prosody / Nahw / Sarf Verification
 # ---------------------------------------------------------------------------
 
 def test_verify_bayt_prosody_and_nahw_sarf(srv: SaalukArudMCPServer) -> None:
@@ -156,8 +156,8 @@ def test_verify_bayt_prosody_and_nahw_sarf(srv: SaalukArudMCPServer) -> None:
     assert r_st["accepted"] is False
 
 
-def test_verify_poem_9_gates(srv: SaalukArudMCPServer) -> None:
-    # Clean Imru al-Qays 2-bayt poem via poem_text -> 9/9 gates PASS
+def test_verify_poem_11_gates(srv: SaalukArudMCPServer) -> None:
+    # Clean Imru al-Qays 2-bayt poem via poem_text -> 11/11 gates PASS
     poem_txt = (
         "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ  بِسِقْطِ اللِّوَى بَيْنَ الدَّخُولِ فَحَوْمَلِ\n"
         "فَتُوضِحَ فَالْمِقْرَاةِ لَمْ يَعْفُ رَسْمُهَا  لِمَا نَسَجَتْهَا مِنْ جَنُوبٍ وَشَمْأَلِ"
@@ -477,12 +477,29 @@ def test_audit_nahw_sarf_and_list_meters_and_prompts_resources(srv: SaalukArudMC
         "name": "compose_classical_poem",
         "arguments": {"topic": "الشجاعة", "meter": "kamil", "rawi": "م", "num_bayts": "4", "style": "عنترة بن شداد"},
     })["result"]
-    assert "عنترة" in pr["messages"][0]["content"]["text"]
+    prompt_text = pr["messages"][0]["content"]["text"]
+    assert "عنترة" in prompt_text
+    assert "target_count" in prompt_text
+    assert "11/11" in prompt_text
 
     res1 = _rpc(srv, "resources/read", {"uri": "arud://meters/all"})["result"]
     assert "tawil" in json.loads(res1["contents"][0]["text"])["meters"]
     res2 = _rpc(srv, "resources/read", {"uri": "arud://rules/nahw-sarf"})["result"]
-    assert "sarf_morphology" in json.loads(res2["contents"][0]["text"])
+    res2_txt = res2["contents"][0]["text"]
+    assert "sarf_morphology" in json.loads(res2_txt)
+    assert "sinad_tawjih" in res2_txt or "أَنْ" in res2_txt
+
+
+def test_sync_plugin_check_script_passes() -> None:
+    """Single-source-of-truth parity & py_compile guard script must always exit 0."""
+    script = REPO_ROOT / "scripts" / "sync_plugin.py"
+    proc = subprocess.run(
+        [sys.executable, str(script), "--check"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, f"sync_plugin.py --check failed:\n{proc.stdout}\n{proc.stderr}"
 
 
 # ---------------------------------------------------------------------------

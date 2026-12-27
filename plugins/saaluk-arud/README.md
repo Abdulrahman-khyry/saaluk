@@ -2,11 +2,11 @@
 
 Zero-dependency **Model Context Protocol (MCP)** server + Agent Skill + Anti-Loop Batch Tournament + Slash Commands bundle that gives any AI agent (**OpenCode, Claude Desktop, Claude Code, Cursor, Antigravity, Gemini CLI, Windsurf, VS Code, Fanar Agents**) deterministic mastery over:
 
-- **Anti-Loop Batch Tournament (`evaluate_candidates`):** The LLM drafts 6–8 eloquent candidates in ONE turn; the engine scores, punishes broken meter/Qafiya/Nahw/Sarf AND robotic AI cliché filler (ركاكة), maps syllables word-by-word (`sadr_words`/`ajuz_words`), harvests valid sadrs, and returns the winning verse in <10 ms (hard 3-round cap — zero infinite loops, stronger poetry!).
+- **Instant Whole-Poem & Single-Bayt Batch Tournament (`evaluate_candidates`):** The LLM drafts 4–6 eloquent candidates (single bayt) or 12–24 diverse bayts (`target_count: N`) in ONE turn; the engine scores prosody, Qafiya, Nahw/Sarf, meter musicality (penalizing Rajaz-heavy Kamil / Wafir over-asb), anti-rakaka cliché filler, AND rejects template cloning & Itaa in <15 ms — returning `selected_poem`, `best_valid_sadrs`, `closest_failures`, and word-by-word syllable maps (`sadr_words`/`ajuz_words`).
 - **All 16 classical Al-Khalil meters** & the **5 Khalil circles**
 - **Strict `(arud, darb)` rules**, genuine **Tasri'**, and **dual-mode zihafat** (`classical` vs `strict`)
-- **9-gate full-poem verification** (meter/variant unity, darb unity, rawi unity, iqwaa, sinad al-ridf, sinad al-tasis, itaa, ha-wasl, Nahw/Sarf/diacritics)
-- **Classical Arabic Nahw, Sarf & diacritic integrity auditor** (100/100 zero false positives on classical masterpieces)
+- **11-gate full-poem verification** (meter/variant unity, darb unity, rawi unity, no iqwaa, no sinad al-ridf, no sinad al-tasis, no itaa — including verb-prefix/hollow/doubled/stacked-clitic/pronoun normalization, ha-wasl unity, Nahw/Sarf/diacritics, no template cloning, and no sinad al-tawjih in strict mode)
+- **Classical Arabic Nahw, Sarf & diacritic integrity auditor** (0% false positives across all 128 classical masterpieces)
 
 **Requirements:** Python 3.10+ only — **zero `torch`, zero GPU, zero third-party packages required!**
 

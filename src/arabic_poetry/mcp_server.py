@@ -1357,9 +1357,10 @@ class SaalukArudMCPServer:
             {
                 "name": "verify_poem",
                 "description": (
-                    "Verify an entire multi-bayt classical Arabic poem across all 9 Al-Khalil + Nahw/Sarf gates: "
+                    "Verify an entire multi-bayt classical Arabic poem across all 11 Al-Khalil + Nahw/Sarf + Anti-Cloning gates: "
                     "meter/variant unity, darb-class unity, rawi unity, no iqwaa, no sinad al-ridf, no sinad al-tasis, "
-                    "no itaa, ha-wasl unity, and Nahw/Sarf/diacritics integrity."
+                    "no sinad al-tawjih, no itaa (including verb-prefix/stacked-clitic/pronoun swaps), ha-wasl unity, "
+                    "Nahw/Sarf/diacritics integrity, and no template cloning."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -1502,12 +1503,10 @@ class SaalukArudMCPServer:
             text = (
                 f"اكتب قصيدة عربية فصيحة قوية ومشكولة بالكامل ({num_bayts} أبيات) عن «{topic}» "
                 f"بأسلوب «{style}» على بحر `{meter}` وروي `{rawi}`.\n\n"
-                "اتبع بروتوكول البطولة الدفعية (ممنوع تماماً الدخول في لوب فردي أو استخدام حشو آلي ركيك مثل «في كل حين/مدى الدهر/بغير تردد»):\n"
-                "1. لكل بيت، ألّف **6 إلى 8 مرشحات شعرية قوية وجزلة** دفعة واحدة وأرسلها معاً في استدعاء **واحد** لأداة `evaluate_candidates`.\n"
-                "2. إذا فاز مرشح (`status='ACCEPTED'`)، اعتمده فوراً وثبّت `locked_invariants_for_next_bayt` للبيت التالي.\n"
-                "3. إذا لم يفز أي مرشح ولكن وُجد صدر سليم في `best_valid_sadrs`، ثبّته في `locked_sadr` وأرسل 6 أعجاز قوية جديدة في استدعاء واحد.\n"
-                "4. **سقف صارم:** بحد أقصى **3 جولات** لكل بيت — لا تناقش نفسك مطوّلاً ولا تكرر `scan_hemistich`/`verify_bayt` بيتاً ببيت.\n"
-                "5. بعد اكتمال الأبيات، استدعِ `verify_poem(mode='strict', check_nahw=True)` مرة واحدة للتأكد من نجاح **9/9 بوابات** ثم اعرض القصيدة النهائية مباشرة."
+                "اتبع بروتوكول حصد القصيدة الكاملة دفعة واحدة (ممنوع التقطيع في تفكيرك قبل الأداة أو التأليف بيتاً ببيت أو نسخ القوالب):\n"
+                f"1. ألّف دفعة واحدة متنوعة من (عدد الأبيات + 8) بيتاً مختلف الصور والتراكيب والقوافي، وأرسلها معاً في استدعاء واحد إلى `evaluate_candidates(target_meter='{meter}', target_rawi='{rawi}', target_count={num_bayts}, mode='strict', candidates=[...])`.\n"
+                "2. إذا أرجعت `PARTIAL_POEM`، راجع `best_valid_sadrs` و`closest_failures` وأرسل دفعة سريعة لاستكمال `remaining_needed` مع تمرير `previous_bayts` و`locked_invariants_for_next_bayt`.\n"
+                "3. بعد اكتمال الأبيات، استدعِ `verify_poem(mode='strict', check_nahw=True)` مرة واحدة للتأكد من نجاح **11/11 بوابة** (بما فيها منع سناد التوجيه ومنع نسخ القوالب والإيطاء) ثم اعرض القصيدة النهائية مباشرة."
             )
             return {
                 "description": f"Compose a verified {num_bayts}-bayt poem on {topic}",
@@ -1575,11 +1574,12 @@ class SaalukArudMCPServer:
                     "Rejects impossible unassimilated kasra reduplication at word end (الْغَابِبِ/مَكَاسِسِ/جَاحِحِ; exempts valid 4-letter jussive/imperative أَحْبِبْ/يَضْلِلْ/احْلِلْ)",
                 ],
                 "nahw_syntax": [
-                    "Rejects nominative/accusative definite الـ-noun after standalone or attached prepositions (exempts مَنْ، فِيَّ، عَنَّ، المبنيات، المثنى، الجمع، الأعداد 11-19)",
-                    "Rejects indicative (damma) present verbs after jussive لَمْ or subjunctive لَنْ (exempts Form I defective-waw jussives لَمْ يَعْفُ and plural pronoun ـكُمُ/ـهُمُ, excludes noun أَلَمٌ and verb لَمَّ)",
-                    "Rejects nominative definite الـ-noun after إِنَّ / كَأَنَّ / لَكِنَّ (requires shadda+fatha; excludes أَنَّ and إِنْ)",
-                    "Rejects masculine demonstrative هَذَا/ذَلِكَ before definite feminine الـ...ة (exempts masculine ة titles like الْخَلِيفَة)",
-                    "Rejects impossible consecutive prepositions (exempts classical Kufan مِنْ عَلَى), dangling article at hemistich end, and dangling function word at ajuz end",
+                    "Rejects nominative/accusative definite الـ-noun after standalone or attached prepositions (including وَفِي/وَمِنَ/لِلَّيْلُ/وَلِلْمَجْدُ; exempts مَنْ، فِيَّ، عَنَّ، المبنيات، المثنى، الجمع، الأعداد 11-19)",
+                    "Rejects indicative (damma) present verbs after jussive لَمْ or subjunctive لَنْ / أَنْ (exempts Form I defective-waw jussives لَمْ يَعْفُ and plural pronoun ـكُمُ/ـهُمُ, excludes noun أَلَمٌ and verb لَمَّ)",
+                    "Rejects nominative or non-fem-plural genitive definite الـ-noun after إِنَّ / كَأَنَّ / لَكِنَّ / لَيْتَ / لَعَلَّ",
+                    "Rejects non-fem-plural definite genitive الـ-noun directly after unambiguous present verbs (يُ/تُ/نُ/أُ or يَ+Cْ) or كَانَ وأخواتها",
+                    "Rejects masculine demonstrative هَذَا/ذَلِكَ before definite feminine الـ...ة, plural participle + singular definite genitive (الْخَائِنِينَ الْمُجْرِمِ), non-verb nouns after إِذَا at hemistich end (إِذَا وَغَى), كَمْ مَنْ, Form IV past kasra fakk (أَحْبِبْتُ), quiescent accusative participle pause (فَرْضًا مُحْتَتَمْ), and metric-cheating typos (الْمَرَاةُ)",
+                    "Rejects impossible consecutive prepositions (exempts classical Kufan مِنْ عَلَى), dangling article at hemistich end, dangling function word at ajuz end, and cross-bayt template cloning",
                 ],
             }
             return {

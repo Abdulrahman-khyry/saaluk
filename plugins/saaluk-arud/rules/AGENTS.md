@@ -11,7 +11,7 @@ Whenever the user asks you to **compose, edit, repair, scan, or evaluate classic
    - *(Accepts both `[{sadr, ajuz}]` and `"sadr ** ajuz"` strings, plus Arabic meter/haraka/darb names.)*
 3. **Multi-Bayt Poem of `N` Bayts (WHOLE-POEM BATCH — NEVER 1 BAYT AT A TIME!):**
    - Draft **`min(24, N + 8)` completely diverse, unique, non-repetitive bayts ALL AT ONCE** in ONE turn and submit them together with **`target_count: N`**!
-   - `evaluate_candidates` automatically harvests the strongest compatible non-cloned bayts in `< 20 ms`, rejecting any 3-word phrase cloning, >=60% hemistich copy-paste, or repeated 3× openings!
-   - If `status == "PARTIAL_POEM"`, draft `remaining_needed * 2 + 2` fresh bayts in ONE follow-up call passing `previous_bayts` and `locked_invariants_for_next_bayt` and `target_count: remaining_needed`.
-   - Finish with ONE call to `verify_poem(mode="strict", check_nahw=True)` and confirm **10/10 gates** (`no_template_cloning` included!).
+   - `evaluate_candidates` automatically harvests the strongest compatible non-cloned bayts in `< 20 ms`, rejecting any 3-word phrase cloning, >=60% hemistich copy-paste, repeated 1-word/2-word opening spam, verb-prefix/hollow/doubled/stacked-clitic/pronoun-swap Itaa, and `sinad_tawjih` on quiescent rhymes!
+   - If `status == "PARTIAL_POEM"`, reuse `best_valid_sadrs` / `closest_failures` and draft `remaining_needed * 2 + 2` fresh bayts in ONE follow-up call passing `previous_bayts` and `locked_invariants_for_next_bayt` and `target_count: remaining_needed`.
+   - Finish with ONE call to `verify_poem(mode="strict", check_nahw=True)` and confirm **11/11 gates** (`no_template_cloning` and `no_sinad_tawjih` included!).
 4. **Auditing existing poetry (1 call):** Call `verify_bayt` or `verify_poem` ONCE with `mode="classical"`.

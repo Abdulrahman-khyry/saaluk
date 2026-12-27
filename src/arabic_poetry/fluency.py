@@ -67,8 +67,16 @@ DEFINITE_INVARIANT: FrozenSet[str] = frozenset({
 # Jussive & subjunctive particles (bare skeleton)
 JAZM_PARTICLES: FrozenSet[str] = frozenset({"لم", "ولم", "فلم", "ألم", "الم"})
 NASB_PARTICLES: FrozenSet[str] = frozenset({"لن", "ولن", "فلن"})
+AN_NASB_PARTICLES: FrozenSet[str] = frozenset({"أن", "وأن", "فأن"})
 # Unambiguous `إن وأخواتها` (excludes أَنَّ which homographs with past verb أَنَّ = groaned, and إِنْ)
-INNA_PARTICLES: FrozenSet[str] = frozenset({"إن", "وإن", "فإن", "كأن", "وكأن", "فكأن", "لكن", "ولكن", "فلكن"})
+INNA_PARTICLES: FrozenSet[str] = frozenset({
+    "إن", "وإن", "فإن", "كأن", "وكأن", "فكأن", "لكن", "ولكن", "فلكن",
+    "ليت", "وليت", "فليت", "لعل", "ولعل", "فلعل",
+})
+KANA_SISTERS: FrozenSet[str] = frozenset({
+    "كان", "وكان", "فكان", "ليس", "وليس", "فليس", "صار", "وصار", "فصار",
+    "أصبح", "وأصبح", "أضحى", "أمسى", "بات", "وبات", "ظل", "وظل",
+})
 
 # Dangling articles/proclitics (never valid at end of a non-tadwir hemistich)
 DANGLING_ARTICLES: FrozenSet[str] = frozenset({
@@ -564,12 +572,55 @@ def _is_nasb_lan_particle(word: str, g: Sequence[Tuple[str, List[str]]]) -> bool
 
 
 def _is_inna_particle(word: str, g: Sequence[Tuple[str, List[str]]]) -> bool:
-    """True only for genuine إِنَّ / كَأَنَّ / لَكِنَّ (requires SHADDA + FATHA on final ن)."""
+    """True only for genuine إِنَّ / كَأَنَّ / لَكِنَّ / لَعَلَّ (SHADDA+FATHA) or لَيْتَ (FATHA on ت)."""
     skel = DIAC_STRIP_RE.sub("", word)
     if skel not in INNA_PARTICLES or len(g) < 2:
         return False
+    last_ds = set(g[-1][1])
+    if skel in ("ليت", "وليت", "فليت"):
+        return FATHA_CH in last_ds and SHADDA_CH not in last_ds
+    return SHADDA_CH in last_ds and FATHA_CH in last_ds
+
+
+def _is_an_nasb_particle(word: str, g: Sequence[Tuple[str, List[str]]]) -> bool:
+    """True only for genuine subjunctive أَنْ / وَأَنْ / فَأَنْ (FATHA on أ, SUKUN on ن, NO shadda)."""
+    skel = DIAC_STRIP_RE.sub("", word)
+    if skel not in AN_NASB_PARTICLES or len(g) < 2:
+        return False
+    a_ds = set(g[-2][1])
     n_ds = set(g[-1][1])
-    return SHADDA_CH in n_ds and FATHA_CH in n_ds
+    return FATHA_CH in a_ds and SUKUN_CH in n_ds and SHADDA_CH not in n_ds
+
+
+def _is_kana_sister(word: str, g: Sequence[Tuple[str, List[str]]]) -> bool:
+    """True for unambiguous past-tense كَانَ وأخواتها (e.g. كَانَ, لَيْسَ, صَارَ, أَصْبَحَ, بَاتَ, ظَلَّ)."""
+    skel = DIAC_STRIP_RE.sub("", word)
+    if skel not in KANA_SISTERS or len(g) < 2:
+        return False
+    last_ds = set(g[-1][1])
+    if skel in ("أضحى", "أمسى"):
+        return True
+    if skel in ("ظل", "وظل"):
+        return SHADDA_CH in last_ds and FATHA_CH in last_ds
+    return FATHA_CH in last_ds and SHADDA_CH not in last_ds
+
+
+def _is_unambiguous_yafal_present_verb(g: Sequence[Tuple[str, List[str]]]) -> bool:
+    """True for unambiguous 3ms Form I/etc. present verbs starting with يَ + Cْ (e.g. يَأْكُلُونَ, يَطْلُبُ, يَقْتُلُ)."""
+    if len(g) < 4:
+        return False
+    st = 1 if (len(g) >= 5 and g[0][0] in ("و", "ف", "س") and FATHA_CH in g[0][1]) else 0
+    sub = g[st:]
+    if len(sub) < 4:
+        return False
+    if sub[0][0] != "ي" or FATHA_CH not in sub[0][1] or SUKUN_CH not in sub[1][1]:
+        return False
+    if sub[-1][0] == "ة":
+        return False
+    lds = set(sub[-1][1])
+    if lds & {TAN_F, TAN_D, TAN_K}:
+        return False
+    return bool(lds & {DAMMA_CH, FATHA_CH, SUKUN_CH, KASRA_CH})
 
 
 def _check_definite_genitive(
@@ -633,7 +684,9 @@ class ArabicFluencyAuditor:
         prev_was_prep = False
         prev_was_jazm = False
         prev_was_lan = False
+        prev_was_an = False
         prev_was_inna = False
+        prev_was_kana = False
 
         for w_idx, raw_w in enumerate(words):
             is_last = (w_idx == len(words) - 1)
@@ -807,15 +860,20 @@ class ArabicFluencyAuditor:
             ):
                 hard.append(f"خطأ نحوي: تسكين النعت المنصوب المنوّن وقفاً ({prev_word} {raw_w}) — الصواب الوقف بالألف")
 
-            # 5b2f. Unambiguous present verb (يُ/تُ/نُ/أُ) followed directly by definite genitive noun (الـ...ِ)
-            # A verb can NEVER govern a genitive الـ-noun (exempts sound feminine plural ـَاتِ where kasra is accusative!).
+            # 5b2f. Unambiguous present verb (يُ/تُ/نُ/أُ OR يَ+Cْ) or كَانَ وأخواتها followed directly by
+            # definite genitive noun (الـ...ِ) — exempts sound feminine plural ـَاتِ where kasra IS accusative!
+            is_fem_pl = len(g) >= 5 and g[-1][0] == "ت" and g[-2][0] == "ا" and not g[-2][1]
             if (
                 prev_g
-                and _is_unambiguous_damma_present_verb(prev_g)
+                and (
+                    _is_unambiguous_damma_present_verb(prev_g)
+                    or _is_unambiguous_yafal_present_verb(prev_g)
+                    or prev_was_kana
+                )
                 and _is_definite_al_word(g, 0)
                 and skel not in DEFINITE_INVARIANT
                 and not _is_plural_or_dual_ending(skel, g)
-                and not (len(g) >= 5 and g[-1][0] == "ت" and g[-2][0] == "ا" and not g[-2][1])
+                and not is_fem_pl
                 and KASRA_CH in g[-1][1]
                 and g[-1][0] not in ("ي", "ا", "ى", "و")
             ):
@@ -862,11 +920,11 @@ class ArabicFluencyAuditor:
                     if not is_valid_jussive_fakk:
                         hard.append(f"فك إدغام مستحيل / كلمة قافية مصطنعة ({raw_w})")
 
-            # 6. Indicative (`DAMMA`) sound present verb after jussive `لَمْ` or subjunctive `لَنْ`
+            # 6. Indicative (`DAMMA`) sound present verb after jussive `لَمْ` or subjunctive `لَنْ` / `أَنْ`
             # Exempt:
             #   - After `لَمْ`: 3-letter Form I defective-waw jussives: يَـ[Cْ]ـ[Cُ] (لَمْ يَعْفُ، لَمْ يَدْعُ)
             #   - Attached plural pronouns ـكُمُ / ـهُمُ (ضم ميم الجمع للوزن/الوصل: لَمْ يَأْتِكُمُ)
-            if (prev_was_jazm or prev_was_lan) and len(g) >= 3:
+            if (prev_was_jazm or prev_was_lan or prev_was_an) and len(g) >= 3:
                 c0, d0 = g[0]
                 lc, lds = g[-1]
                 is_defective_jussive_waw = (prev_was_jazm and len(g) == 3 and SUKUN_CH in g[1][1])
@@ -877,21 +935,24 @@ class ArabicFluencyAuditor:
                     and c0 in ("ي", "ت", "ن", "أ")
                     and bool(set(d0) & {FATHA_CH, DAMMA_CH})
                     and DAMMA_CH in lds
-                    and (prev_was_lan or SHADDA_CH not in lds)
+                    and (prev_was_lan or prev_was_an or SHADDA_CH not in lds)
                     and lc not in ("ه", "ك")
                     and not _is_definite_al_word(g, 0)
                 ):
                     hard.append(f"خطأ نحوي: رفع الفعل المضارع بعد ({prev_word}) في ({raw_w})")
 
-            # 6b. Nominative (`DAMMA`) definite `الـ`-noun directly after إِنَّ / كَأَنَّ / لَكِنَّ
+            # 6b. Nominative (`DAMMA`) or non-fem-plural Genitive (`KASRA`) definite `الـ`-noun directly after
+            #     إِنَّ / كَأَنَّ / لَكِنَّ / لَيْتَ / لَعَلَّ
             if prev_was_inna and _is_definite_al_word(g, 0):
                 if (
                     skel not in DEFINITE_INVARIANT
                     and not _is_plural_or_dual_ending(skel, g)
                     and not (g[-1][0] in ("ا", "ى", "ي", "و") and not g[-1][1])
-                    and (DAMMA_CH in g[-1][1] or TAN_D in g[-1][1])
                 ):
-                    hard.append(f"خطأ نحوي: رفع اسم ({prev_word}) المعرّف بـ (ال) في ({raw_w})")
+                    if DAMMA_CH in g[-1][1] or TAN_D in g[-1][1]:
+                        hard.append(f"خطأ نحوي: رفع اسم ({prev_word}) المعرّف بـ (ال) في ({raw_w})")
+                    elif (KASRA_CH in g[-1][1] or TAN_K in g[-1][1]) and not is_fem_pl:
+                        hard.append(f"خطأ نحوي: جر اسم ({prev_word}) المعرّف بـ (ال) في ({raw_w})")
 
             # 7. Immediate consecutive word repetition
             if prev_word and skel and skel == DIAC_STRIP_RE.sub("", prev_word) and len(skel) >= 2:
@@ -911,7 +972,9 @@ class ArabicFluencyAuditor:
             prev_was_prep = cur_is_prep
             prev_was_jazm = _is_jazm_particle(raw_w, g)
             prev_was_lan = _is_nasb_lan_particle(raw_w, g)
+            prev_was_an = _is_an_nasb_particle(raw_w, g)
             prev_was_inna = _is_inna_particle(raw_w, g)
+            prev_was_kana = _is_kana_sister(raw_w, g)
 
         return hard, soft
 

@@ -1106,19 +1106,42 @@ class PoemVerifyResult:
 def _norm_rhyme_word(word: str) -> str:
     """Normalize a rhyme word for Itaa (إيطاء) detection.
 
-    Strips diacritics/punctuation and one common proclitic (وال/ال/و/ف/ب/ل/ك/س), and
-    normalizes imperfect verb person prefixes (أ/ي/ت/ن on present verbs like
-    أَحْتَكِمُ / نَحْتَكِمُ / وَيَحْتَكِمُ -> v:حتكم, أَنْتَقِمُ / نَنْتَقِمُ -> v:نتقم)
-    so swapping only the subject prefix cannot bypass Itaa detection.
+    Handles:
+      1. Imperfect verb person prefixes (أ/ي/ت/ن) across ALL verb shapes — sound Form I/IV/VII/VIII/X
+         (أَحْتَكِمُ/نَحْتَكِمُ/وَيَحْتَكِمُ -> v:حتكم), Form II/V (أُقَدِّمُ/نُقَدِّمُ), Form III/VI (أُسَاجِلُ/نُسَاجِلُ),
+         hollow verbs (أَقُولُ/يَقُولُ/نَقُولُ, أَسِيرُ/يَسِيرُ), and doubled verbs (أَرُدُّ/يَرُدُّ/أَحُبُّ/يَحُبُّ).
+      2. Single and stacked noun proclitics (وبال/فبال/وكال/فكال/ولل/فلل/وال/فال/بال/كال/لل/ال/وب/فب/وك/فك/ول/فل/و/ف/ب/ل/ك)
+         so الْمَجْدِ / بِالْمَجْدِ / وَبِالْمَجْدِ / لِلْمَجْدِ all map to the same stem.
+      3. Trailing non-root pronoun hā'-wasl (نَصْرُهُ / نَصْرُهَا -> نصر) so swapping ـهُ for ـهَا cannot bypass Itaa.
     """
     raw = word.strip(PUNCT_STRIP)
     canon = _canonicalize_word_diacritics(raw)
     g = EvalArudVerifier._segment_word_graphemes(canon)
-    if g:
+    w_bare = DIAC_STRIP_RE.sub("", raw)
+    is_root_ha = _is_root_ha_word(w_bare)
+
+    # Strip trailing non-root pronoun hā'-wasl (ـهُ / ـهِ / ـهَا) on grapheme list FIRST
+    # so both nouns (نَصْرُهُ / نَصْرُهَا -> نَصْرُ) and verbs (يَنْصُرُهُ / أَنْصُرُهَا -> يَنْصُرُ/أَنْصُرُ) normalize cleanly.
+    g_core = list(g)
+    stripped_pron_len = 0
+    if not is_root_ha and len(g_core) >= 3:
+        last_c, last_ds = g_core[-1]
+        if last_c == "ه" and len(g_core) >= 4:
+            p_ds = g_core[-2][1]
+            if bool(p_ds & {FATHA_CH, DAMMA_CH, KASRA_CH}) and SUKUN_CH not in p_ds:
+                g_core = g_core[:-1]
+                stripped_pron_len = 1
+        elif last_c == "ا" and not last_ds and g_core[-2][0] == "ه" and len(g_core) >= 5:
+            p_ds = g_core[-3][1]
+            if bool(p_ds & {FATHA_CH, DAMMA_CH, KASRA_CH}) and SUKUN_CH not in p_ds:
+                g_core = g_core[:-2]
+                stripped_pron_len = 2
+
+    if g_core:
         # Strip optional leading conjunction/future particle وَ / فَ / سَ (with fatha) before verb check
-        st = 1 if (len(g) >= 5 and g[0][0] in ("و", "ف", "س") and FATHA_CH in g[0][1]) else 0
-        sub = g[st:]
-        if len(sub) >= 4:
+        st = 1 if (len(g_core) >= 4 and g_core[0][0] in ("و", "ف", "س") and FATHA_CH in g_core[0][1]) else 0
+        sub = g_core[st:]
+        if len(sub) >= 3:
             c0, d0 = sub[0]
             last_c, last_ds = sub[-1]
             has_tanwin = bool(last_ds & {TAN_F, TAN_D, TAN_K})
@@ -1129,18 +1152,25 @@ def _norm_rhyme_word(word: str) -> str:
                 and last_c != "ة"
             ):
                 is_imperfect_pattern = (
-                    (SUKUN_CH in sub[1][1])  # Form I/IV/VII/VIII/X: أَحْتَكِمُ / نَنْتَقِمُ / يَكْتُبُ
+                    (len(sub) >= 4 and SUKUN_CH in sub[1][1])  # Form I/IV/VII/VIII/X: أَحْتَكِمُ / نَنْتَقِمُ / يَكْتُبُ
                     or (len(sub) >= 5 and SHADDA_CH in sub[2][1])  # Form II/V: أُقَدِّمُ / نَتَقَدَّمُ
-                    or (len(sub) >= 4 and sub[2][0] == "ا" and not sub[2][1])  # Form III/VI: أُسَاجِلُ / نُقَاتِلُ
+                    or (len(sub) >= 4 and sub[2][0] in ("ا", "و", "ي") and not sub[2][1])  # Form III/VI & hollow: أَقُولُ/يَسِيرُ/أُسَاجِلُ
+                    or (len(sub) == 3 and SHADDA_CH in sub[2][1])  # Doubled verbs: أَرُدُّ / يَرُدُّ / أَحُبُّ / نَظُنُّ
                 )
                 if is_imperfect_pattern:
                     stem = "".join(ch for ch, _ in sub[1:])
                     return "v:" + stem
 
-    w = DIAC_STRIP_RE.sub("", raw)
-    for pref in ("وال", "فال", "بال", "كال", "ال", "و", "ف", "ب", "ل", "ك"):
+    w = w_bare[:-stripped_pron_len] if stripped_pron_len else w_bare
+    for pref in (
+        "وبال", "فبال", "وكال", "فكال", "أبال", "ولل", "فلل",
+        "وال", "فال", "بال", "كال", "لل", "ال",
+        "وب", "فب", "وك", "فك", "ول", "فل",
+        "و", "ف", "ب", "ل", "ك",
+    ):
         if w.startswith(pref) and len(w) - len(pref) >= 2:
-            return w[len(pref):]
+            w = w[len(pref):]
+            break
     return w
 
 

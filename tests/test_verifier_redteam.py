@@ -399,3 +399,45 @@ def test_samawat_lakinni_and_qafiya_phonology(verifier: ArudVerifier) -> None:
         target_rawi="م",
     )
     assert not pr_itaa_verb.valid and pr_itaa_verb.itaa_detected
+
+
+def test_proactive_itaa_normalization() -> None:
+    """Verify stacked proclitics, hollow/doubled imperfect verbs, and pronoun-swap Itaa detection."""
+    from arabic_poetry.verifier import _norm_rhyme_word
+
+    # Stacked noun proclitics
+    assert _norm_rhyme_word("الْمَجْدِ") == _norm_rhyme_word("وَبِالْمَجْدِ")
+    assert _norm_rhyme_word("الْمَجْدِ") == _norm_rhyme_word("فَبِالْمَجْدِ")
+    assert _norm_rhyme_word("الْمَجْدِ") == _norm_rhyme_word("لِلْمَجْدِ")
+    assert _norm_rhyme_word("الْمَجْدِ") == _norm_rhyme_word("وَلِلْمَجْدِ")
+
+    # Hollow imperfect verbs (أَقُولُ/يَقُولُ, أَسِيرُ/يَسِيرُ)
+    assert _norm_rhyme_word("أَقُولُ") == _norm_rhyme_word("يَقُولُ")
+    assert _norm_rhyme_word("أَسِيرُ") == _norm_rhyme_word("يَسِيرُ")
+    assert _norm_rhyme_word("نَقُولُ") == _norm_rhyme_word("تَقُولُ")
+
+    # Doubled imperfect verbs (أَرُدُّ/يَرُدُّ, أَحُبُّ/نَحُبُّ)
+    assert _norm_rhyme_word("أَرُدُّ") == _norm_rhyme_word("يَرُدُّ")
+    assert _norm_rhyme_word("أَحُبُّ") == _norm_rhyme_word("نَحُبُّ")
+
+    # Pronoun-swap on same stem (nouns AND verbs)
+    assert _norm_rhyme_word("نَصْرُهُ") == _norm_rhyme_word("نَصْرُهَا")
+    assert _norm_rhyme_word("يَنْصُرُهُ") == _norm_rhyme_word("أَنْصُرُهَا")
+    assert _norm_rhyme_word("أَرُدُّهُ") == _norm_rhyme_word("يَرُدُّهَا")
+
+    # Negative controls: genuinely distinct rhymes must NOT collide
+    assert _norm_rhyme_word("الْمَجْدِ") != _norm_rhyme_word("الْجُودِ")
+    assert _norm_rhyme_word("أَقُولُ") != _norm_rhyme_word("أَطُولُ")
+    assert _norm_rhyme_word("بِاللَّهِ") != _norm_rhyme_word("الْوَلَهِ")
+
+
+def test_word_syllable_breakdown_parity_across_classical_100(verifier: ArudVerifier) -> None:
+    """Every hemistich across CLASSICAL_100 must align word weights 100% with syllabify_arabic_line[0]."""
+    mismatches = []
+    for vid, _meter, sadr, ajuz in CLASSICAL_100:
+        for role, text in (("sadr", sadr), ("ajuz", ajuz)):
+            expected = verifier.syllabify_arabic_line(text, True)[0]
+            got = "".join(item["weights"] for item in verifier.word_syllable_breakdown(text, True))
+            if got != expected:
+                mismatches.append((vid, role, expected, got))
+    assert not mismatches, f"word_syllable_breakdown mismatches: {mismatches[:5]}"

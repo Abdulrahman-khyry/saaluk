@@ -1286,8 +1286,10 @@ with tab_verify:
                         poem_bayts=pr.num_bayts,
                         poem_errors=pr.errors[:5],
                     )
-                    (st.success if (pr.valid and pf.ok) else (st.warning if pr.valid else st.error))(
-                        f"{'قصيدة سليمة عروضياً ونحوياً ✅' if (pr.valid and pf.ok) else ('سليمة عروضياً مع ملاحظات نحوية ⚠️' if pr.valid else 'القصيدة بها ملاحظات عروضية ❌')} · "
+                    no_cloning = len(pf.template_cloning_errors) == 0
+                    all_ok = bool(pr.valid and pf.ok and no_cloning)
+                    (st.success if all_ok else (st.warning if pr.valid else st.error))(
+                        f"{'قصيدة سليمة عروضياً ونحوياً وأصالةً ✅' if all_ok else ('سليمة عروضياً مع ملاحظات نحوية أو تكرار قوالب ⚠️' if pr.valid else 'القصيدة بها ملاحظات عروضية ❌')} · "
                         f"{pr.valid_bayts}/{pr.num_bayts} أبيات موزونة · "
                         f"النحو والتشكيل: {pf.score}% ({pf.valid_bayts}/{pf.num_bayts}) · {detected} · "
                         f"الضرب: {pr.darb_tafila or '-'} ({pr.darb_class or '-'}) · {ms:.1f} ms"
@@ -1299,16 +1301,18 @@ with tab_verify:
                         ("السلامة من الإقواء", not pr.iqwaa_detected),
                         ("السلامة من سناد الردف", not pr.sinad_ridf_detected),
                         ("السلامة من سناد التأسيس", not pr.sinad_tasis_detected),
+                        ("السلامة من سناد التوجيه", classical_zihafat or (not pr.sinad_tawjih_detected)),
                         ("السلامة من الإيطاء", not pr.itaa_detected),
                         ("ثبات هاء الوصل", pr.ha_wasl_consistent),
                         ("السلامة النحوية والتشكيل", pf.ok),
+                        ("الأصالة ومنع نسخ القوالب", no_cloning),
                     ]
                     gate_html = "<div class='gate-row'>" + "".join(
                         f"<span class='{'gate-ok' if ok else 'gate-bad'}'>{'✅' if ok else '❌'} {esc(lbl)}</span>"
                         for lbl, ok in gates
                     ) + "</div>"
                     st.markdown(gate_html, unsafe_allow_html=True)
-                    all_poem_alerts = list(pr.errors) + list(pf.hard_errors)
+                    all_poem_alerts = list(pr.errors) + list(pf.hard_errors) + list(pf.template_cloning_errors)
                     if all_poem_alerts:
                         st.warning("\n".join(f"• {e}" for e in all_poem_alerts))
                     for i, br in enumerate(pr.bayt_results, start=1):
