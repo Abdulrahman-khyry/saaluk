@@ -861,30 +861,35 @@ class SaalukArudMCPServer:
             }
 
         # Mode B: Full bayts ({sadr, ajuz} OR "sadr ** ajuz" strings) OR locked_sadr + ajuz batch
+        # Resilient parsing: skip any single malformed item instead of crashing the whole batch!
         pairs: List[Tuple[int, str, str]] = []
+        skipped_malformed: List[str] = []
         for idx, item in enumerate(raw_cands, start=1):
-            if isinstance(item, dict):
-                s = _clean_hemistich(item.get("sadr") or locked_sadr, f"candidates[{idx}].sadr")
-                a = _clean_hemistich(item.get("ajuz"), f"candidates[{idx}].ajuz")
-                pairs.append((idx, s, a))
-            elif isinstance(item, str) and locked_sadr:
-                pairs.append((idx, locked_sadr, _clean_hemistich(item, f"candidates[{idx}]")))
-            elif isinstance(item, str):
-                split_res = _try_split_bayt_string(item)
-                if split_res is not None:
-                    pairs.append((
-                        idx,
-                        _clean_hemistich(split_res[0], f"candidates[{idx}].sadr"),
-                        _clean_hemistich(split_res[1], f"candidates[{idx}].ajuz"),
-                    ))
+            try:
+                if isinstance(item, dict):
+                    s = _clean_hemistich(item.get("sadr") or locked_sadr, f"candidates[{idx}].sadr")
+                    a = _clean_hemistich(item.get("ajuz"), f"candidates[{idx}].ajuz")
+                    pairs.append((idx, s, a))
+                elif isinstance(item, str) and locked_sadr:
+                    pairs.append((idx, locked_sadr, _clean_hemistich(item, f"candidates[{idx}]")))
+                elif isinstance(item, str):
+                    split_res = _try_split_bayt_string(item)
+                    if split_res is not None:
+                        pairs.append((
+                            idx,
+                            _clean_hemistich(split_res[0], f"candidates[{idx}].sadr"),
+                            _clean_hemistich(split_res[1], f"candidates[{idx}].ajuz"),
+                        ))
+                    else:
+                        skipped_malformed.append(f"candidates[{idx}]: missing separator ('**', '|', or two spaces)")
                 else:
-                    raise ValueError(
-                        f"candidates[{idx}] must be {{'sadr': ..., 'ajuz': ...}} or 'sadr ** ajuz' (or string ajuz with locked_sadr)."
-                    )
-            else:
-                raise ValueError(
-                    f"candidates[{idx}] must be {{'sadr': ..., 'ajuz': ...}} (or string ajuz when locked_sadr is set)."
-                )
+                    skipped_malformed.append(f"candidates[{idx}]: expected {{sadr, ajuz}} or 'sadr ** ajuz'")
+            except ValueError as ve:
+                skipped_malformed.append(f"candidates[{idx}]: {ve}")
+        if not pairs:
+            raise ValueError(
+                "No valid candidates could be parsed. " + ("; ".join(skipped_malformed[:3]) if skipped_malformed else "")
+            )
 
         passed: List[Dict[str, Any]] = []
         failed: List[Dict[str, Any]] = []
@@ -1038,7 +1043,32 @@ class SaalukArudMCPServer:
 
         passed.sort(key=lambda x: (-x["reward"], -x["poetic_score"]))
         failed.sort(key=lambda x: (x["edit_distance"], -x["reward"]))
-        best_sadrs = sorted(valid_sadrs_seen.values(), key=lambda x: -x["poetic_score"])[:2]
+        best_sadrs = sorted(valid_sadrs_seen.values(), key=lambda x: -x["poetic_score"])[:4]
+
+        def _build_closest_failures(limit: int = 2) -> List[Dict[str, Any]]:
+            out_list: List[Dict[str, Any]] = []
+            for fitem in failed[:limit]:
+                sw = fitem["_sadr_weights"]
+                aw = fitem["_ajuz_weights"]
+                s_al = self.verifier.closest_template_alignment(sw, target_meter, role="arud")
+                a_al = self.verifier.closest_template_alignment(aw, target_meter, role="any")
+                s_wm = self.verifier.word_syllable_breakdown(fitem["sadr"])
+                a_wm = self.verifier.word_syllable_breakdown(fitem["ajuz"])
+                out_list.append({
+                    "candidate_index": fitem["candidate_index"],
+                    "sadr": fitem["sadr"],
+                    "ajuz": fitem["ajuz"],
+                    "reward": fitem["reward"],
+                    "edit_distance": fitem["edit_distance"],
+                    "sadr_delta": s_al["syllable_delta"] if s_al else 0,
+                    "sadr_broken_word": self._find_broken_word(s_wm, s_al["broken_syllable_index"] if s_al else None) if (s_al and s_al["edit_distance"] > 0) else None,
+                    "sadr_words": s_wm if (s_al and s_al["edit_distance"] > 0) else [],
+                    "ajuz_delta": a_al["syllable_delta"] if a_al else 0,
+                    "ajuz_broken_word": self._find_broken_word(a_wm, a_al["broken_syllable_index"] if a_al else None) if (a_al and a_al["edit_distance"] > 0) else None,
+                    "ajuz_words": a_wm if (a_al and a_al["edit_distance"] > 0) else [],
+                    "penalties": fitem["penalties"],
+                })
+            return out_list
 
         if passed:
             # Multi-bayt Whole-Poem Batch Harvesting when target_count > 1!
@@ -1089,7 +1119,7 @@ class SaalukArudMCPServer:
                 lead = best_selected[0]
                 remaining = max(0, target_count - len(best_selected))
                 all_used = sorted(used_rhymes | {x["rhyme_word"] for x in best_selected if x["rhyme_word"]})
-                return {
+                partial_payload: Dict[str, Any] = {
                     "status": "ACCEPTED" if remaining == 0 else "PARTIAL_POEM",
                     "meter": target_meter,
                     "meter_ar": METER_LATTICE_GRAMMAR[target_meter][0],
@@ -1111,13 +1141,19 @@ class SaalukArudMCPServer:
                     "next_step": (
                         "اكتملت جميع الأبيات المطلوبة بتنوع كامل وبدون نسخ قوالب! استدعِ verify_poem مرة واحدة للتوثيق النهائي ثم اعرض القصيدة."
                         if remaining == 0
-                        else f"تم حصد {len(best_selected)}/{target_count} أبيات سليمة ومتنوعة! أرسل فوراً دفعة واحدة من {min(16, remaining * 2 + 2)} أبيات جديدة مختلفة القوالب مع previous_bayts وlocked_invariants_for_next_bayt."
+                        else f"تم حصد {len(best_selected)}/{target_count} أبيات! راجع الصدور الجاهزة في best_valid_sadrs وأسباب الرفض في closest_failures، وأرسل فوراً بدون تفكير طويل دفعة واحدة من {min(16, remaining * 2 + 2)} أبيات جديدة مع previous_bayts وlocked_invariants_for_next_bayt."
                     ),
                 }
+                if remaining > 0:
+                    partial_payload["best_valid_sadrs"] = best_sadrs
+                    partial_payload["closest_failures"] = _build_closest_failures(limit=4)
+                if skipped_malformed:
+                    partial_payload["skipped_malformed"] = skipped_malformed
+                return partial_payload
 
             winner = passed[0]
             weak_warn = winner["poetic_score"] < min_quality
-            return {
+            win_payload: Dict[str, Any] = {
                 "status": "ACCEPTED_WEAK_WARNING" if weak_warn else "ACCEPTED",
                 "meter": target_meter,
                 "meter_ar": METER_LATTICE_GRAMMAR[target_meter][0],
@@ -1139,30 +1175,12 @@ class SaalukArudMCPServer:
                     else "فاز البيت! اعتمده كما هو دون تعديل وانتقل للبيت التالي باستخدام locked_invariants_for_next_bayt."
                 ),
             }
+            if skipped_malformed:
+                win_payload["skipped_malformed"] = skipped_malformed
+            return win_payload
 
         # Compact surgical feedback on ONLY top 2 closest failed drafts (with per-word syllable map!)
-        closest_out: List[Dict[str, Any]] = []
-        for fitem in failed[:2]:
-            sw = fitem.pop("_sadr_weights")
-            aw = fitem.pop("_ajuz_weights")
-            s_al = self.verifier.closest_template_alignment(sw, target_meter, role="arud")
-            a_al = self.verifier.closest_template_alignment(aw, target_meter, role="any")
-            s_wm = self.verifier.word_syllable_breakdown(fitem["sadr"])
-            a_wm = self.verifier.word_syllable_breakdown(fitem["ajuz"])
-            closest_out.append({
-                "candidate_index": fitem["candidate_index"],
-                "sadr": fitem["sadr"],
-                "ajuz": fitem["ajuz"],
-                "reward": fitem["reward"],
-                "edit_distance": fitem["edit_distance"],
-                "sadr_delta": s_al["syllable_delta"] if s_al else 0,
-                "sadr_broken_word": self._find_broken_word(s_wm, s_al["broken_syllable_index"] if s_al else None) if (s_al and s_al["edit_distance"] > 0) else None,
-                "sadr_words": s_wm if (s_al and s_al["edit_distance"] > 0) else [],
-                "ajuz_delta": a_al["syllable_delta"] if a_al else 0,
-                "ajuz_broken_word": self._find_broken_word(a_wm, a_al["broken_syllable_index"] if a_al else None) if (a_al and a_al["edit_distance"] > 0) else None,
-                "ajuz_words": a_wm if (a_al and a_al["edit_distance"] > 0) else [],
-                "penalties": fitem["penalties"],
-            })
+        closest_out = _build_closest_failures(limit=2)
 
         if best_sadrs:
             next_msg = (
@@ -1173,17 +1191,20 @@ class SaalukArudMCPServer:
                 "أرسل فوراً دفعة سريعة من 4-6 أبيات شعرية فصيحة جديدة مع مراعاة فرق المقاطع (sadr_delta/ajuz_delta) والكلمة المكسورة — الاستدعاء فوري (5 ms) فلا تطل التفكير."
             )
 
-        return {
+        retry_payload: Dict[str, Any] = {
             "status": "RETRY_BATCH",
             "meter": target_meter,
             "meter_ar": METER_LATTICE_GRAMMAR[target_meter][0],
             "evaluated": len(pairs),
             "passed_count": 0,
             "winner": None,
-            "best_valid_sadrs": best_sadrs,
+            "best_valid_sadrs": best_sadrs[:2],
             "closest_failures": closest_out,
             "next_step": next_msg,
         }
+        if skipped_malformed:
+            retry_payload["skipped_malformed"] = skipped_malformed
+        return retry_payload
 
     def tool_audit_nahw_and_sarf(self, args: Dict[str, Any]) -> Dict[str, Any]:
         if args.get("bayts") is not None or args.get("poem_text"):

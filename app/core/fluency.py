@@ -132,6 +132,47 @@ ADVERB_TAN_F_EXEMPT: FrozenSet[str] = frozenset({
     "سريعا", "بعيدا", "قريبا", "جهرا", "سرا", "حقا", "صدقا", "ظلما", "عمدا",
 })
 
+# Nouns starting with damma-vocalized أُ/تُ/نُ/يُ exempt from the unambiguous present-verb check
+DAMMA_PREFIX_NOUNS: FrozenSet[str] = frozenset({
+    "أم", "أخت", "أفق", "أذن", "أمم", "أصول", "أسود", "أمور", "أسلوب", "أستاذ", "أخرى", "أولى",
+    "أسر", "أسد", "أنس", "أكف", "ألسن", "أنفس", "أعين", "أوجه", "أيدي", "أبناء", "أهل", "أناس",
+    "تراب", "تراث", "تحف", "تجار", "تخم", "تؤم", "تفاح", "تخوم",
+    "نور", "نجوم", "نفوس", "نصوص", "نطق", "نبل", "نصح", "نذر", "نعم", "نظم", "نهر", "نوب", "نسور",
+    "نحاس", "نعاس", "نقاش", "نفاق", "نطاق", "نظام", "نضال",
+    "يسر", "يمن", "يتم",
+})
+
+
+def _is_unambiguous_damma_present_verb(g: Sequence[Tuple[str, List[str]]]) -> bool:
+    """True for unambiguous Form II/III/IV active or passive present verbs (يُ/تُ/نُ/أُ, e.g. أُسَاجِلُ, يُصَابَ).
+
+    Excludes nouns/broken plurals (أُمَرَاءُ, تُجَّارُ, نُجُومُ, نُحَاسُ, أُخْتُ, etc.) for 0% false positives.
+    """
+    if len(g) < 4:
+        return False
+    st = 1 if (len(g) >= 5 and g[0][0] in ("و", "ف", "س") and FATHA_CH in g[0][1]) else 0
+    sub = g[st:]
+    if len(sub) < 4:
+        return False
+    c0, d0 = sub[0]
+    if c0 not in ("ي", "ت", "ن", "أ") or DAMMA_CH not in d0:
+        return False
+    skel = "".join(c for c, _ in sub)
+    if skel in DAMMA_PREFIX_NOUNS or skel.endswith("ة") or skel.endswith("اء"):
+        return False
+    # Exclude فُعُول broken plurals (نُجُومُ, أُصُولُ, أُسُودُ) & فُعَّال / نُعَال nouns (تُجَّارُ, نُحَاسُ)
+    if sub[-2][0] == "و" and not sub[-2][1] and c0 in ("ن", "ت", "أ"):
+        return False
+    if sub[-2][0] == "ا" and not sub[-2][1] and (
+        (len(sub) >= 4 and SHADDA_CH in sub[-3][1]) or c0 in ("ن", "ت")
+    ):
+        return False
+    # Final consonant must carry a verb mood vowel (never tanwin)
+    lds = set(sub[-1][1])
+    if lds & {TAN_F, TAN_D, TAN_K}:
+        return False
+    return bool(lds & {DAMMA_CH, FATHA_CH, SUKUN_CH, KASRA_CH})
+
 STOPWORDS: FrozenSet[str] = frozenset({
     "في", "من", "عن", "على", "إلى", "الى", "ما", "لا", "لم", "لن", "قد",
     "إن", "أن", "ان", "إذا", "اذا", "إذ", "اذ", "إلا", "الا", "أو", "او",
@@ -751,6 +792,20 @@ class ArabicFluencyAuditor:
                 and SUKUN_CH in g[-1][1]
             ):
                 hard.append(f"خطأ نحوي: تسكين النعت المنصوب المنوّن وقفاً ({prev_word} {raw_w}) — الصواب الوقف بالألف")
+
+            # 5b2f. Unambiguous present verb (يُ/تُ/نُ/أُ) followed directly by definite genitive noun (الـ...ِ)
+            # A verb can NEVER govern a genitive الـ-noun (exempts sound feminine plural ـَاتِ where kasra is accusative!).
+            if (
+                prev_g
+                and _is_unambiguous_damma_present_verb(prev_g)
+                and _is_definite_al_word(g, 0)
+                and skel not in DEFINITE_INVARIANT
+                and not _is_plural_or_dual_ending(skel, g)
+                and not (len(g) >= 5 and g[-1][0] == "ت" and g[-2][0] == "ا" and not g[-2][1])
+                and KASRA_CH in g[-1][1]
+                and g[-1][0] not in ("ي", "ا", "ى", "و")
+            ):
+                hard.append(f"خطأ نحوي: جر المعرّف بـ (ال) بعد الفعل ({prev_word} {raw_w}) — حقّه الرفع أو النصب")
 
             # 5b3. Definite sound masculine plural participle (الْخَائِنِينَ / الظَّالِمِينَ) followed by
             # singular definite genitive adjective (الْمُجْرِمِ) — number agreement violation

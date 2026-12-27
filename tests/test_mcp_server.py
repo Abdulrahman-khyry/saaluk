@@ -420,7 +420,8 @@ def test_evaluate_candidates_batch_tournament_and_anti_rakaka(srv: SaalukArudMCP
     assert any("زحاف نادر" in d for d in rare_diag.diagnosis)
     assert not any("خلل في العروض/الضرب" in d for d in rare_diag.diagnosis)
 
-    # 8. Whole-poem batch harvesting (target_count=3) automatically drops cloned candidate 3 -> PARTIAL_POEM (2/3)
+    # 8. Whole-poem batch harvesting (target_count=3): drops cloned candidate 3, skips malformed item,
+    #    and includes best_valid_sadrs + closest_failures inside PARTIAL_POEM so LLMs never stall guessing!
     harvest = _rpc(srv, "tools/call", {
         "name": "evaluate_candidates",
         "arguments": {
@@ -433,6 +434,10 @@ def test_evaluate_candidates_batch_tournament_and_anti_rakaka(srv: SaalukArudMCP
                 "إِنِّي أَنَا السَّيْفُ الصَّقِيلُ إِذَا سَطَا ** بَلْ أَلْتَقِي فِي الْحَرْبِ غَيْرَ مُذَمَّمِ",
                 # Cloned template of candidate 2 -> MUST be dropped!
                 "إِنِّي أَنَا النَّصْلُ الصَّقِيلُ إِذَا سَطَا ** بَلْ أَلْتَقِي فِي الْحَرْبِ غَيْرَ مُسَلَّمِ",
+                # Failed bayt with valid sadr -> harvested into best_valid_sadrs & closest_failures!
+                "وَلَقَدْ ذَكَرْتُكِ وَالرِّمَاحُ نَوَاهِلٌ ** وَبِيضُ الْهِنْدُ تَقْطُرُ مِنْ دَمِي",
+                # Malformed item without separator -> gracefully skipped instead of crashing batch!
+                "سطر ناقص بدون فاصل",
             ],
         },
     })["result"]["structuredContent"]
@@ -441,6 +446,9 @@ def test_evaluate_candidates_batch_tournament_and_anti_rakaka(srv: SaalukArudMCP
     assert harvest["remaining_needed"] == 1
     assert harvest["cloned_or_itaa_dropped"] >= 1
     assert len(harvest["selected_poem"]) == 2
+    assert len(harvest["best_valid_sadrs"]) >= 1
+    assert len(harvest["closest_failures"]) >= 1
+    assert len(harvest["skipped_malformed"]) == 1
 
 
 def test_audit_nahw_sarf_and_list_meters_and_prompts_resources(srv: SaalukArudMCPServer) -> None:
