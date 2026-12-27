@@ -2567,7 +2567,7 @@ class EvalArudVerifier:
                     f"تنبيه: نسبة التشكيل منخفضة ({int(voc_ratio * 100)}%) — التحقق العروضي الدقيق يحتاج نصاً مشكّلاً."
                 )
 
-            # Check if hemistichs only failed due to illegal arud/darb or variant mismatch
+            # Check if hemistichs only failed due to rare zihaf in strict mode, kharm, or illegal arud/darb/variant
             arud_or_var_issue = bool(corrupt_s or corrupt_a or dangling_sadr)
             if strict_arud and not arud_or_var_issue and closest_meter in self._grammar:
                 legacy_hit = self._match_hemistich_pair(
@@ -2576,14 +2576,25 @@ class EvalArudVerifier:
                 )
                 if legacy_hit is not None:
                     arud_or_var_issue = True
-                    notes.append("invalid_arud_or_variant_mismatch")
                     leg_s, leg_a = legacy_hit[0], legacy_hit[1]
-                    if len(leg_s) != len(leg_a):
+                    rare_feet = [t for t in (leg_s + leg_a) if any(mk in t for mk in RARE_ZIHAF_MARKERS)]
+                    if not allow_rare_zihafat and rare_feet:
+                        notes.append("rare_zihaf_rejected_in_strict_mode")
+                        diagnosis.append(
+                            f"زحاف نادر/ثقيل مرفوض في الوضع الصارم ({'، '.join(rare_feet)}) — "
+                            "استبدل الكلمة المسببة للزحاف النادر بتفعيلة قياسية سالمة."
+                        )
+                    elif not allow_kharm and leg_s and "ثلم" in leg_s[0]:
+                        notes.append("kharm_rejected")
+                        diagnosis.append("خرم/ثلم في بداية الصدر غير مسموح في الوضع القياسي.")
+                    elif len(leg_s) != len(leg_a):
+                        notes.append("invalid_arud_or_variant_mismatch")
                         diagnosis.append(
                             f"خلط بين التام والمجزوء في بحر {self._grammar[closest_meter][0]}: "
                             f"الصدر ({len(leg_s)} تفعيلات) والعجز ({len(leg_a)} تفعيلات)."
                         )
                     else:
+                        notes.append("invalid_arud_or_variant_mismatch")
                         diagnosis.append(
                             f"خلل في العروض/الضرب على بحر {self._grammar[closest_meter][0]}: "
                             f"الصدر انتهى بـ ({leg_s[-1]}) والعجز بـ ({leg_a[-1]}) خارج التصريع."

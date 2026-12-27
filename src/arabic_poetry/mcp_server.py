@@ -102,15 +102,87 @@ def _clean_hemistich(val: Any, field_name: str) -> str:
     return text
 
 
+_ARABIC_METER_ALIASES: Dict[str, str] = {
+    "الطويل": "tawil", "طويل": "tawil",
+    "المديد": "madid", "مديد": "madid",
+    "البسيط": "basit", "بسيط": "basit",
+    "الوافر": "wafir", "وافر": "wafir",
+    "الكامل": "kamil", "كامل": "kamil",
+    "الهزج": "hazaj", "هزج": "hazaj",
+    "الرجز": "rajaz", "رجز": "rajaz",
+    "الرمل": "ramal", "رمل": "ramal",
+    "السريع": "sari", "سريع": "sari",
+    "المنسرح": "munsarih", "منسرح": "munsarih",
+    "الخفيف": "khafif", "خفيف": "khafif",
+    "المضارع": "mudari", "مضارع": "mudari",
+    "المقتضب": "muqtadab", "مقتضب": "muqtadab",
+    "المجتث": "mujtath", "مجتث": "mujtath",
+    "المتقارب": "mutaqarib", "متقارب": "mutaqarib",
+    "المتدارك": "mutadarak", "متدارك": "mutadarak", "الخبب": "mutadarak", "خبب": "mutadarak",
+}
+
+_HARAKA_ALIASES: Dict[str, str] = {
+    "fatha": "fatha", "فتحة": "fatha", "فتح": "fatha", "منصوب": "fatha", "مفتوح": "fatha", "نصب": "fatha",
+    "damma": "damma", "ضمة": "damma", "ضم": "damma", "مرفوع": "damma", "مضموم": "damma", "رفع": "damma",
+    "kasra": "kasra", "كسرة": "kasra", "كسر": "kasra", "مجرور": "kasra", "مكسور": "kasra", "جر": "kasra",
+    "sukun": "sukun", "سكون": "sukun", "ساكن": "sukun", "مقيد": "sukun", "مقيدة": "sukun", "تقييد": "sukun",
+}
+
+_DARB_CLASS_ALIASES: Dict[str, str] = {
+    "صحيح": "sahih", "صحيحة": "sahih", "سالم": "sahih",
+    "مقطوع": "maqtu", "مقطوعة": "maqtu", "قطع": "maqtu",
+    "مقبوض": "maqbud", "مقبوضة": "maqbud", "قبض": "maqbud",
+    "محذوف": "mahdhuf", "محذوفة": "mahdhuf", "حذف": "mahdhuf",
+    "أحذ": "ahadhdh", "احذ": "ahadhdh", "حذذ": "ahadhdh",
+    "مقصور": "maqsur", "مقصورة": "maqsur", "قصر": "maqsur",
+    "مقطوف": "maqtuf", "مقطوفة": "maqtuf", "قطف": "maqtuf",
+    "أبتر": "abtar", "ابتر": "abtar", "بتر": "abtar",
+    "مذيل": "mudhayyal", "مذيّل": "mudhayyal", "تذييل": "mudhayyal",
+    "مرفل": "muraffal", "مرفّل": "muraffal", "ترفيل": "muraffal",
+    "مخبون": "makhbun", "مخبونة": "makhbun", "خبن": "makhbun",
+    "مخلع": "mukhalla", "مخلّع": "mukhalla",
+    "مسبغ": "musabbagh", "مسبّغ": "musabbagh",
+    "مطوي": "matwi", "طي": "matwi",
+    "مكسوف": "maksuf", "مكشوف": "maksuf",
+    "موقوف": "mawquf",
+    "أصلم": "aslam", "اصلم": "aslam",
+}
+
+_BAYT_SEP_RE = re.compile(r"\s*(?:\*\*|\*|\||//|\t)\s*|\s{2,}")
+
+
 def _clean_meter(val: Any) -> Optional[str]:
     if val is None or val == "" or str(val).strip().lower() == "auto":
         return None
-    m = str(val).strip().lower()
+    raw = str(val).strip()
+    m = _ARABIC_METER_ALIASES.get(raw, raw.lower())
     if m not in METER_LATTICE_GRAMMAR:
         raise ValueError(
             f"Unknown meter {val!r}. Supported 16 Khalil meters: {', '.join(EVAL_METER_RANKING)}"
         )
     return m
+
+
+def _normalize_haraka(val: Any) -> Optional[str]:
+    if val is None or str(val).strip() == "":
+        return None
+    s = str(val).strip().lower()
+    return _HARAKA_ALIASES.get(s, s)
+
+
+def _normalize_darb_class(val: Any) -> Optional[str]:
+    if val is None or str(val).strip() == "":
+        return None
+    s = str(val).strip().lower()
+    return _DARB_CLASS_ALIASES.get(s, s)
+
+
+def _try_split_bayt_string(text: str) -> Optional[Tuple[str, str]]:
+    """If a string contains an explicit hemistich separator (**, *, |, //, tab, or 2+ spaces), split into (sadr, ajuz)."""
+    parts = _BAYT_SEP_RE.split(text.strip(), maxsplit=1)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        return parts[0].strip(), parts[1].strip()
+    return None
 
 
 def _parse_mode_rare(val: Any, default_rare: bool = True) -> bool:
@@ -443,17 +515,19 @@ class SaalukArudMCPServer:
             raise ValueError("Parameter 'target_meter' is required for targeted repair guidance.")
         target_rawi = str(args.get("target_rawi")).strip() if args.get("target_rawi") else None
         is_opening = bool(args.get("is_opening_bayt", True))
-        req_darb = str(args.get("required_darb_class")).strip() if args.get("required_darb_class") else None
-        req_haraka = str(args.get("required_rawi_haraka")).strip() if args.get("required_rawi_haraka") else None
+        req_darb = _normalize_darb_class(args.get("required_darb_class"))
+        req_haraka = _normalize_haraka(args.get("required_rawi_haraka") or args.get("target_rawi_haraka"))
         raw_req_ridf = args.get("required_ridf")
         has_req_ridf = raw_req_ridf is not None
         norm_req_ridf: Optional[str] = None
         if has_req_ridf:
             rv = str(raw_req_ridf).strip().lower()
-            if rv in ("", "none", "null", "لا يوجد"):
+            if rv in ("", "none", "null", "لا يوجد", "بدون"):
                 norm_req_ridf = None
-            elif rv in ("alif", "waw_ya"):
-                norm_req_ridf = rv
+            elif rv in ("alif", "ألف", "الف"):
+                norm_req_ridf = "alif"
+            elif rv in ("waw_ya", "واو", "ياء", "واو/ياء"):
+                norm_req_ridf = "waw_ya"
             else:
                 raise ValueError("Parameter 'required_ridf' must be 'alif', 'waw_ya', or ''/'none'.")
         allow_rare = _parse_mode_rare(args.get("mode"), default_rare=False)
@@ -645,17 +719,19 @@ class SaalukArudMCPServer:
         target_rawi = str(args.get("target_rawi")).strip() if args.get("target_rawi") else None
         locked_sadr = _clean_hemistich(args["locked_sadr"], "locked_sadr") if args.get("locked_sadr") else None
         is_opening = bool(args.get("is_opening_bayt", True))
-        req_darb = str(args.get("required_darb_class")).strip() if args.get("required_darb_class") else None
-        req_haraka = str(args.get("required_rawi_haraka")).strip() if args.get("required_rawi_haraka") else None
+        req_darb = _normalize_darb_class(args.get("required_darb_class"))
+        req_haraka = _normalize_haraka(args.get("required_rawi_haraka") or args.get("target_rawi_haraka"))
         raw_req_ridf = args.get("required_ridf")
         has_req_ridf = raw_req_ridf is not None
         norm_req_ridf: Optional[str] = None
         if has_req_ridf:
             rv = str(raw_req_ridf).strip().lower()
-            if rv in ("", "none", "null", "لا يوجد"):
+            if rv in ("", "none", "null", "لا يوجد", "بدون"):
                 norm_req_ridf = None
-            elif rv in ("alif", "waw_ya"):
-                norm_req_ridf = rv
+            elif rv in ("alif", "ألف", "الف"):
+                norm_req_ridf = "alif"
+            elif rv in ("waw_ya", "واو", "ياء", "واو/ياء"):
+                norm_req_ridf = "waw_ya"
             else:
                 raise ValueError("Parameter 'required_ridf' must be 'alif', 'waw_ya', or ''/'none'.")
         req_tasis = args.get("required_tasis")
@@ -668,8 +744,14 @@ class SaalukArudMCPServer:
         allow_rare = _parse_mode_rare(args.get("mode"), default_rare=False)
         min_quality = int(args.get("min_quality", 70))
 
-        # Mode A: standalone sadr-only batch when items are strings and no locked_sadr
-        if locked_sadr is None and all(isinstance(c, str) for c in raw_cands):
+        # Auto-detect full bayt strings separated by **, *, |, //, tab, or double-space
+        has_split_bayt_strings = (
+            locked_sadr is None
+            and any(isinstance(c, str) and _try_split_bayt_string(c) is not None for c in raw_cands)
+        )
+
+        # Mode A: standalone hemistich-only batch when items are unsplit strings and no locked_sadr
+        if locked_sadr is None and not has_split_bayt_strings and all(isinstance(c, str) for c in raw_cands):
             role = str(args.get("role", "sadr")).strip().lower()
             if role not in ("sadr", "ajuz"):
                 role = "sadr"
@@ -739,7 +821,7 @@ class SaalukArudMCPServer:
                 ),
             }
 
-        # Mode B: Full bayts OR locked_sadr + ajuz batch
+        # Mode B: Full bayts ({sadr, ajuz} OR "sadr ** ajuz" strings) OR locked_sadr + ajuz batch
         pairs: List[Tuple[int, str, str]] = []
         for idx, item in enumerate(raw_cands, start=1):
             if isinstance(item, dict):
@@ -748,6 +830,18 @@ class SaalukArudMCPServer:
                 pairs.append((idx, s, a))
             elif isinstance(item, str) and locked_sadr:
                 pairs.append((idx, locked_sadr, _clean_hemistich(item, f"candidates[{idx}]")))
+            elif isinstance(item, str):
+                split_res = _try_split_bayt_string(item)
+                if split_res is not None:
+                    pairs.append((
+                        idx,
+                        _clean_hemistich(split_res[0], f"candidates[{idx}].sadr"),
+                        _clean_hemistich(split_res[1], f"candidates[{idx}].ajuz"),
+                    ))
+                else:
+                    raise ValueError(
+                        f"candidates[{idx}] must be {{'sadr': ..., 'ajuz': ...}} or 'sadr ** ajuz' (or string ajuz with locked_sadr)."
+                    )
             else:
                 raise ValueError(
                     f"candidates[{idx}] must be {{'sadr': ..., 'ajuz': ...}} (or string ajuz when locked_sadr is set)."
@@ -940,11 +1034,11 @@ class SaalukArudMCPServer:
 
         if best_sadrs:
             next_msg = (
-                "لديك صدر سليم جاهز في best_valid_sadrs! ثبّته في locked_sadr وأرسل 6 أعجاز شعرية قوية جديدة في استدعاء واحد لـ evaluate_candidates (بحد أقصى 3 جولات)."
+                "لديك صدر سليم جاهز في best_valid_sadrs! ثبّته في locked_sadr وأرسل فوراً 4-6 أعجاز شعرية قوية جديدة بدون إطالة في التفكير."
             )
         else:
             next_msg = (
-                "لم ينجح أي مرشح. راجع فرق المقاطع (sadr_delta/ajuz_delta) والكلمة المكسورة في closest_failures، وأرسل دفعة واحدة من 6 أبيات شعرية فصيحة جديدة (بحد أقصى 3 جولات للبيت)."
+                "أرسل فوراً دفعة سريعة من 4-6 أبيات شعرية فصيحة جديدة مع مراعاة فرق المقاطع (sadr_delta/ajuz_delta) والكلمة المكسورة — الاستدعاء فوري (5 ms) فلا تطل التفكير."
             )
 
         return {
@@ -956,7 +1050,6 @@ class SaalukArudMCPServer:
             "winner": None,
             "best_valid_sadrs": best_sadrs,
             "closest_failures": closest_out,
-            "max_recommended_rounds": 3,
             "next_step": next_msg,
         }
 
@@ -1385,10 +1478,10 @@ class SaalukArudMCPServer:
                         "version": SERVER_VERSION,
                     },
                     "instructions": (
-                        "FAST ANTI-LOOP PROTOCOL (ZERO MENTAL SCANSION): Never count Arabic syllables or scan feet "
-                        "inside your thinking/chain-of-thought — Python does 100% of prosody checking in 5 ms! "
-                        "Immediately draft 4 vivid, vocalized candidates by poetic ear and call `evaluate_candidates` "
-                        "right away (hard cap: 3 calls per bayt). Do NOT call scan_hemistich/verify_bayt in a 1-by-1 loop."
+                        "INSTANT-EMIT PROTOCOL (ZERO MENTAL SCANSION): Calling `evaluate_candidates` is FREE and takes "
+                        "5 milliseconds — thinking in your head for 60 seconds is the ONLY bottleneck! Never spend more "
+                        "than 1-2 short sentences thinking before calling `evaluate_candidates` with 4-6 quick vocalized "
+                        "drafts (`[{sadr, ajuz}]` or `'sadr ** ajuz'`). Let Python check meter, Qafiya, rhythm, and Nahw."
                     ),
                 })
 

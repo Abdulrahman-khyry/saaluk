@@ -358,6 +358,34 @@ def test_evaluate_candidates_batch_tournament_and_anti_rakaka(srv: SaalukArudMCP
     assert rhythm_res["winner"]["reward"] > rhythm_res["runner_ups"][0]["reward"]
     assert any("إفراط في الإضمار" in p for p in rhythm_res["runner_ups"][0]["penalties"])
 
+    # 7. Auto-split "sadr ** ajuz" strings + Arabic aliases (الكامل / ضمة / مقطوع) + accurate rare-zihaf diagnosis
+    ar_alias = _rpc(srv, "tools/call", {
+        "name": "evaluate_candidates",
+        "arguments": {
+            "target_meter": "الكامل",
+            "target_rawi": "د",
+            "target_rawi_haraka": "ضمة",
+            "required_darb_class": "مقطوع",
+            "candidates": [
+                "أَنَا فَارِسٌ أَهْوَى الْوَغَى وَأَنَا الَّذِي ** لِي صَارِمٌ يَحْمِي الْحِمَى وَيَذُودُ",
+            ],
+        },
+    })["result"]["structuredContent"]
+    assert ar_alias["status"] == "ACCEPTED"
+    assert ar_alias["winner"]["darb_class"] == "maqtu"
+
+    # Rare zihaf (waqs أَخُوضُهَا = LHLH) in strict mode must diagnose rare zihaf, NOT false arud/darb mismatch!
+    rare_diag = srv.verifier.evaluate_bayt(
+        "أَنَا فَارِسٌ أَهْوَى الْوَغَى وَأَنَا الَّذِي",
+        "أَخُوضُهَا بِصَوَارِمٍ وَمُهَنَّدُ",
+        target_meter="kamil",
+        allow_rare_zihafat=False,
+    )
+    assert not rare_diag.valid
+    assert "rare_zihaf_rejected_in_strict_mode" in rare_diag.notes
+    assert any("زحاف نادر" in d for d in rare_diag.diagnosis)
+    assert not any("خلل في العروض/الضرب" in d for d in rare_diag.diagnosis)
+
 
 def test_audit_nahw_sarf_and_list_meters_and_prompts_resources(srv: SaalukArudMCPServer) -> None:
     # Sarf & Nahw catches
