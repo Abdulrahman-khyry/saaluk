@@ -60,15 +60,21 @@ PLUGIN_REL_FILES: list[str] = [
 
 
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    data = path.read_bytes()
+    if path.suffix.lower() in {".py", ".md", ".json", ".txt", ".yml", ".yaml"}:
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def _copy_file(src: Path, dst: Path) -> bool:
-    """Copy src -> dst only if missing or content differs. Returns True if written."""
+    """Copy src -> dst (normalized to LF for text files) if missing or content differs."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists() and _sha256(src) == _sha256(dst):
+    raw = src.read_bytes()
+    is_text = src.suffix.lower() in {".py", ".md", ".json", ".txt", ".yml", ".yaml"}
+    normalized = raw.replace(b"\r\n", b"\n") if is_text else raw
+    if dst.exists() and dst.read_bytes() == normalized:
         return False
-    shutil.copy2(src, dst)
+    dst.write_bytes(normalized)
     return True
 
 
